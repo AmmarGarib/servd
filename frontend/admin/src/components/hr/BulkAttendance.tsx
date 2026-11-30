@@ -70,6 +70,15 @@ function Done({ created, failed, onClose }: { created: number; failed: Array<{ d
   )
 }
 
+/** Who HR may enter days for: current staff first, then people who have left (owner, 2026-11-30: a resigned employee's
+ *  missing days could not be entered — the pickers listed current staff only). Days after the last working day stay
+ *  locked by the preview ("Not employed"). */
+const CURRENT = (s: string) => s === 'active' || s === 'on_leave'
+function pickable<T extends { fullName: string; status: string }>(all: T[]): T[] {
+  return [...all].sort((a, b) => Number(CURRENT(b.status)) - Number(CURRENT(a.status)) || a.fullName.localeCompare(b.fullName))
+}
+const leftNote = (status: string) => (CURRENT(status) ? '' : ` — ${status.replace(/_/g, ' ')}`)
+
 function BulkDaysModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
   const { data: lookups } = useHrLookups()
@@ -80,7 +89,7 @@ function BulkDaysModal({ onClose }: { onClose: () => void }) {
   const [remarks, setRemarks] = useState('')
   const [rows, setRows] = useState<Row[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const employees = (lookups?.employees ?? []).filter((e) => e.status === 'active' || e.status === 'on_leave')
+  const employees = pickable(lookups?.employees ?? [])
   // Unsaved typing survives Back / refresh (lib/formDraft.ts): the person, dates, remarks and the day grid.
   const draft = useFormDraft('hr:attendance:bulk-days', { employeeId, from, to, remarks, rows },
     (d) => { setEmployeeId(d.employeeId ?? ''); setFrom(d.from || monthStart()); setTo(d.to || karachiToday()); setRemarks(d.remarks ?? ''); setRows(Array.isArray(d.rows) ? d.rows : null) },
@@ -124,7 +133,7 @@ function BulkDaysModal({ onClose }: { onClose: () => void }) {
         <label className="block col-span-2 sm:col-span-3"><span className="block text-[11px] font-bold text-white/55 mb-1">Employee</span>
           <Select className={inp} value={employeeId} onChange={(e) => { setEmployeeId(e.target.value); setRows(null) }}>
             <option value="">Pick a person…</option>
-            {employees.map((e) => <option key={e.id} value={e.id}>{e.fullName} ({e.employeeCode})</option>)}
+            {employees.map((e) => <option key={e.id} value={e.id}>{e.fullName} ({e.employeeCode}){leftNote(e.status)}</option>)}
           </Select></label>
         <label className="block"><span className="block text-[11px] font-bold text-white/55 mb-1">From</span>
           <input type="date" className={inp} value={from} max={karachiToday()} onChange={(e) => { setFrom(e.target.value); setRows(null) }} /></label>
@@ -184,7 +193,7 @@ function MarkPresentModal({ onClose }: { onClose: () => void }) {
   const [to, setTo] = useState(karachiToday())
   const [remarks, setRemarks] = useState('')
   const [err, setErr] = useState<string | null>(null)
-  const employees = useMemo(() => (lookups?.employees ?? []).filter((e) => e.status === 'active' || e.status === 'on_leave'), [lookups])
+  const employees = useMemo(() => pickable(lookups?.employees ?? []), [lookups])
   const shown = employees.filter((e) => !q || `${e.fullName} ${e.employeeCode}`.toLowerCase().includes(q.toLowerCase()))
   // Unsaved typing survives Back / refresh (lib/formDraft.ts): who is picked, the dates and the remarks.
   const draft = useFormDraft('hr:attendance:mark-present', { picked: [...picked].sort(), q, from, to, remarks },
@@ -233,7 +242,7 @@ function MarkPresentModal({ onClose }: { onClose: () => void }) {
           {shown.map((e) => (
             <label key={e.id} className="flex items-center gap-2 text-sm text-white/80">
               <input type="checkbox" className="h-4 w-4 accent-primary" checked={picked.has(e.id)} onChange={(ev) => toggle(e.id, ev.target.checked)} />
-              {e.fullName} <span className="text-white/40 text-xs">{e.employeeCode}</span>
+              {e.fullName} <span className="text-white/40 text-xs">{e.employeeCode}{leftNote(e.status)}</span>
             </label>
           ))}
         </div>

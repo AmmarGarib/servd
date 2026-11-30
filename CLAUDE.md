@@ -3571,7 +3571,13 @@ pin locations"):** an `HrWorkLocation` is EITHER a company Location OR the emplo
 the CEO (approval type `work_pin`, never delegated; `workPinPending` reuses `fencePinPending`; `POST /hr/work-pins/:id/
 approve|reject`, 409 `PIN_CHANGED`, reject note ≥10) and is measured only from its approved pin (blank radius = the
 company's), the old approved pin staying in force meanwhile; a punch there is named by the pin's label
-(`ClockLog.pinLabel`). Tests: `tests/workLocationPins.test.ts`. Not built (needs the tablet / a native
+(`ClockLog.pinLabel`). Tests: `tests/workLocationPins.test.ts`. **Interns have work locations too (owner, 2026-11-30: "How can HR set for
+Haider?" → "Yes, build it"):** the SAME store — an `HrWorkLocation` row belongs to an employee OR an intern (`internId`,
+CHECK `hr_work_locations_owner_chk`, migration `20261130100000`); `GET | PUT /hr/interns/:id/work-locations` (HR holding
+`staff_hr` or the CEO, the intern's company, else 404) through the one writer `workLocations.ts saveWorkLocations`; an
+intern's pin waits on the same `work_pin` queue; the clock measures an intern's punch from them (`policy.ts anchorsFor`
+`internId`), with none set from the company's locations. Admin: the intern page's "Work locations" tab — the shared
+`components/hr/WorkLocationsCard.tsx`. Tests: `tests/internWorkLocations.test.ts`. Not built (needs the tablet / a native
 app): fake-GPS detection, one registered phone per login, "tablet first".
 Tests: `tests/geofenceAttendance.test.ts`.
 
@@ -3590,7 +3596,9 @@ only (other company's employee 404), and create each day through
 `createRecord` — a hand-keyed day (`_manual`) that waits for the CEO, who
 approves them together in the inbox (bulk approve). A day already recorded
 (pending counts) is never written twice; refused per day, the rest go in.
-Admin `components/hr/BulkAttendance.tsx`. Tests: `tests/hrBulkAttendance.test.ts`.
+Admin `components/hr/BulkAttendance.tsx`. Tests: `tests/hrBulkAttendance.test.ts`. Both pickers list people
+who have left too (owner, 2026-11-30: a resigned employee's missing days could not be entered) — current staff first,
+the status shown; days after the last working day stay locked ("Not employed").
 
 ### Till flow (owner, 2026-10-20)
 

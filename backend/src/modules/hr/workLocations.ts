@@ -20,6 +20,13 @@
 // waits for the CEO and the old approved one (if any) stays in force meanwhile. The CEO's own add / move is the
 // approval. Item `id` names an existing pin of this employee; a pin left out of the set is removed.
 // Registered from hr/routes.ts under the /hr prefix — /hr/employees and /hr/work-pins are gated by staff_hr.
+//
+// INTERNS (owner, 2026-11-30: "How can HR set for Haider?" → "Yes, build it"): the same store, screen and rules for
+// an intern — a row belongs to an employee OR an intern (CHECK hr_work_locations_owner_chk), never a second table.
+//   GET | PUT /hr/interns/:id/work-locations   HR holding staff_hr or the CEO (internAccess.ts assertInternHr); the
+//                                              intern's own company (another company's → 404); same body and answers.
+// An intern's pin waits for the CEO on the same queue (work_pin); the clock measures an intern's punch from these
+// (timeclock/policy.ts anchorsFor {internId}). An intern has no Branch Location, so a primary changes nothing else.
 
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { Prisma, type UserRole } from '@prisma/client'
@@ -31,6 +38,7 @@ import { scopeTenantWhere } from '../../lib/tenantScope.js'
 import { audit } from '../../lib/audit.js'
 import { approvalInputOf, approvalSubject, assertCanApprove, auditApproval, workPinPending } from '../../lib/approvalRights.js'
 import { approvalWaiting } from '../approvals/notify.js'
+import { assertInternHr } from './internAccess.js'
 
 /** The HR team — the roles that edit HR employees (hr/routes.ts HR_ADMIN). */
 const HR_TEAM = ['admin', 'owner', 'management', 'hr'] as UserRole[]
@@ -57,12 +65,16 @@ type PinItem = z.infer<typeof pinItem>
 const isPin = (i: z.infer<typeof locationItem> | PinItem): i is PinItem => 'latitude' in i
 
 const ROW_SELECT = {
-  id: true, tenantId: true, employeeId: true, locationId: true, label: true, latitude: true, longitude: true, radiusMetres: true, isPrimary: true,
+  id: true, tenantId: true, employeeId: true, internId: true, locationId: true, label: true, latitude: true, longitude: true, radiusMetres: true, isPrimary: true,
   fenceLatitude: true, fenceLongitude: true, fenceRadiusMetres: true, fencePinApprovedAt: true, fencePinApprovedById: true, fencePinRejected: true,
   createdAt: true, updatedAt: true,
 } as const
 
 type PinRow = Prisma.HrWorkLocationGetPayload<{ select: typeof ROW_SELECT }>
+
+/** Whose work locations: an employee's or an intern's (exactly one owns a row). */
+export interface Owner { kind: 'employee' | 'intern'; id: string }
+const ownerWhere = (o: Owner) => (o.kind === 'employee' ? { employeeId: o.id } : { internId: o.id })
 
 /** A custom pin's state: approved (in force as shown), pending (waiting for the CEO), rejected (turned down). */
 export function pinStatus(w: PinRow): 'approved' | 'pending' | 'rejected' {
@@ -79,9 +91,9 @@ const pinView = (w: PinRow) => ({
 })
 
 /** An employee's work locations, primary first: each a company Location (with whether it has a map pin) or a pin. */
-export async function workLocationsOf(employeeId: string, tenantId: string) {
+export async function workLocationsOf(owner: string | Owner, tenantId: string) {
   const rows = await prisma.hrWorkLocation.findMany({
-    where: { employeeId, tenantId },
+    where: { ...ownerWhere(typeof owner === 'string' ? { kind: 'employee', id: owner } : owner), tenantId },
     select: { ...ROW_SELECT, location: { select: { id: true, name: true, latitude: true, longitude: true, geofenceRadiusMetres: true, isActive: true, deletedAt: true } } },
     orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
   })
@@ -114,6 +126,94 @@ export async function workLocationsOf(employeeId: string, tenantId: string) {
 const pinMoved = (a: { latitude: number | null; longitude: number | null; radiusMetres: number | null }, b: { latitude: number; longitude: number; radiusMetres?: number | null }) =>
   a.latitude !== b.latitude || a.longitude !== b.longitude || (a.radiusMetres ?? null) !== (b.radiusMetres ?? null)
 
+/**
+ * Replace one person's work locations (an employee's or an intern's): the ONE writer behind both PUT routes. `who` is
+ * the owner row already resolved in the caller's write scope (never a client id).
+ */
+async function saveWorkLocations(
+  req: FastifyRequest, owner: Owner,
+  who: { id: string; tenantId: string; userId: string | null; locationId: string | null },
+  body: z.infer<typeof itemsBody>,
+) {
+  const mine = ownerWhere(owner)
+  // Nobody moves their own clock-in fence (hr/routes.ts saveEmployee: no self-edit of the master record).
+  if (who.userId && who.userId === req.staffUser!.id && !SELF_EDITORS.includes(req.staffUser!.role)) {
+    throw new ForbiddenError('You cannot edit your own work locations — ask another HR user')
+  }
+  const isCeo = req.staffUser!.role === 'admin'
+
+  const locItems = body.items.filter((i): i is z.infer<typeof locationItem> => !isPin(i))
+  const pinItems = body.items.filter(isPin)
+  const ids = locItems.map((i) => i.locationId)
+  if (new Set(ids).size !== ids.length) throw new AppError('DUPLICATE_LOCATION', 'A location is listed twice', 400)
+  const pinIds = pinItems.map((i) => i.id).filter((x): x is string => !!x)
+  if (new Set(pinIds).size !== pinIds.length) throw new AppError('DUPLICATE_LOCATION', 'A map pin is listed twice', 400)
+  const primaries = body.items.filter((i) => i.isPrimary).length
+  if (body.items.length && primaries !== 1) throw new AppError('PRIMARY_REQUIRED', 'Mark exactly one work location as primary', 400)
+
+  // Every location must be a live Location of the EMPLOYEE's company (never trust a client id).
+  const locs = ids.length
+    ? await prisma.location.findMany({ where: { id: { in: ids }, tenantId: who.tenantId, isActive: true, deletedAt: null }, select: { id: true, name: true } })
+    : []
+  const foreign = ids.filter((id) => !locs.some((l) => l.id === id))
+  if (foreign.length) {
+    throw new AppError('LOCATION_NOT_IN_COMPANY', 'Every work location must be a live location of this person\'s company', 422, { locationIds: foreign })
+  }
+
+  const before = await workLocationsOf(owner, who.tenantId)
+  const primaryLocationId = locItems.find((i) => i.isPrimary)?.locationId ?? null
+  const now = new Date()
+  const moved: string[] = []
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hr-work-locations:${who.id}`}))`
+    const existingPins = await tx.hrWorkLocation.findMany({ where: { ...mine, locationId: null }, select: ROW_SELECT })
+    // An id must be one of THIS employee's pins (a foreign or company-Location row id is never trusted).
+    const unknown = pinIds.filter((id) => !existingPins.some((p) => p.id === id))
+    if (unknown.length) throw new AppError('WORK_PIN_NOT_FOUND', 'A map pin in the list is not one of this person\'s pins', 422, { ids: unknown })
+
+    await tx.hrWorkLocation.deleteMany({ where: { ...mine, locationId: { not: null, notIn: ids } } })
+    await tx.hrWorkLocation.deleteMany({ where: { ...mine, locationId: null, id: { notIn: pinIds } } })
+    for (const i of locItems) {
+      const cur = await tx.hrWorkLocation.findFirst({ where: { ...mine, locationId: i.locationId }, select: { id: true } })
+      if (cur) await tx.hrWorkLocation.update({ where: { id: cur.id }, data: { radiusMetres: i.radiusMetres ?? null, isPrimary: !!i.isPrimary } })
+      else await tx.hrWorkLocation.create({ data: { tenantId: who.tenantId, ...mine, locationId: i.locationId, radiusMetres: i.radiusMetres ?? null, isPrimary: !!i.isPrimary, createdById: req.staffUser!.id } })
+    }
+    for (const i of pinItems) {
+      const cur = i.id ? existingPins.find((p) => p.id === i.id)! : null
+      const live = { label: i.label, latitude: i.latitude, longitude: i.longitude, radiusMetres: i.radiusMetres ?? null, isPrimary: !!i.isPrimary }
+      const changed = !cur || pinMoved(cur, i)
+      // The CEO's own add / move is the approval (there is no one above).
+      const ceoApproves = isCeo && changed
+        ? { fenceLatitude: i.latitude, fenceLongitude: i.longitude, fenceRadiusMetres: i.radiusMetres ?? null, fencePinApprovedAt: now, fencePinApprovedById: req.staffUser!.id, fencePinRejected: Prisma.DbNull }
+        : {}
+      const row = cur
+        ? await tx.hrWorkLocation.update({ where: { id: cur.id }, data: { ...live, ...ceoApproves }, select: ROW_SELECT })
+        : await tx.hrWorkLocation.create({ data: { tenantId: who.tenantId, ...mine, ...live, ...ceoApproves, createdById: req.staffUser!.id }, select: ROW_SELECT })
+      if (changed && workPinPending(row)) moved.push(row.id)
+    }
+    // A primary Location is the employee's Branch Location. A primary pin or an empty set leaves the branch as it
+    // was (HR clears it on the profile).
+    if (owner.kind === 'employee' && primaryLocationId && primaryLocationId !== who.locationId) {
+      await tx.hrEmployee.update({ where: { id: who.id }, data: { locationId: primaryLocationId } })
+    }
+  })
+  const after = await workLocationsOf(owner, who.tenantId)
+  const auditView = (b: typeof after) => b.map((x) => x.kind === 'location'
+    ? { locationId: x.locationId, radiusMetres: x.radiusMetres, isPrimary: x.isPrimary }
+    : { pinId: x.id, label: x.label, latitude: x.latitude, longitude: x.longitude, radiusMetres: x.radiusMetres, isPrimary: x.isPrimary, status: x.status })
+  await audit({
+    category: 'identity', action: 'hr.work_locations.update', entity: owner.kind === 'employee' ? 'HrEmployee' : 'Intern', entityId: who.id,
+    userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: who.tenantId,
+    before: { items: auditView(before) }, after: { items: auditView(after) },
+  })
+  // A new / moved pin waits for the CEO (bell + approvals inbox), queued after the commit.
+  for (const id of moved) {
+    const w = after.find((x) => x.id === id)
+    approvalWaiting('work_pin', id, { round: `${id}:${w && w.kind === 'pin' ? `${w.latitude},${w.longitude},${w.radiusMetres ?? ''}` : ''}:${now.toISOString()}`, actorId: req.staffUser!.id })
+  }
+  return after
+}
+
 export async function workLocationRoutes(fastify: FastifyInstance) {
   fastify.get<{ Params: { id: string } }>('/employees/:id/work-locations', { preHandler: requireAuth(...HR_TEAM) }, async (req) => {
     const emp = await prisma.hrEmployee.findFirst({ where: { id: req.params.id, ...(await scopeTenantWhere(req, 'read')) }, select: { id: true, tenantId: true, locationId: true } })
@@ -125,84 +225,23 @@ export async function workLocationRoutes(fastify: FastifyInstance) {
     const body = itemsBody.parse(req.body)
     const emp = await prisma.hrEmployee.findFirst({ where: { id: req.params.id, ...(await scopeTenantWhere(req, 'write')) }, select: { id: true, tenantId: true, userId: true, locationId: true } })
     if (!emp) throw new NotFoundError('Employee', req.params.id)
-    // Nobody moves their own clock-in fence (hr/routes.ts saveEmployee: no self-edit of the master record).
-    if (emp.userId && emp.userId === req.staffUser!.id && !SELF_EDITORS.includes(req.staffUser!.role)) {
-      throw new ForbiddenError('You cannot edit your own work locations — ask another HR user')
-    }
-    const isCeo = req.staffUser!.role === 'admin'
+    return { employeeId: emp.id, tenantId: emp.tenantId, items: await saveWorkLocations(req, { kind: 'employee', id: emp.id }, emp, body) }
+  })
 
-    const locItems = body.items.filter((i): i is z.infer<typeof locationItem> => !isPin(i))
-    const pinItems = body.items.filter(isPin)
-    const ids = locItems.map((i) => i.locationId)
-    if (new Set(ids).size !== ids.length) throw new AppError('DUPLICATE_LOCATION', 'A location is listed twice', 400)
-    const pinIds = pinItems.map((i) => i.id).filter((x): x is string => !!x)
-    if (new Set(pinIds).size !== pinIds.length) throw new AppError('DUPLICATE_LOCATION', 'A map pin is listed twice', 400)
-    const primaries = body.items.filter((i) => i.isPrimary).length
-    if (body.items.length && primaries !== 1) throw new AppError('PRIMARY_REQUIRED', 'Mark exactly one work location as primary', 400)
+  // ── Interns: the same set, on the intern (HR holding staff_hr, or the CEO).
+  fastify.get<{ Params: { id: string } }>('/interns/:id/work-locations', { preHandler: requireAuth(...HR_TEAM) }, async (req) => {
+    await assertInternHr(req)
+    const i = await prisma.intern.findFirst({ where: { id: req.params.id, ...(await scopeTenantWhere(req, 'read')) }, select: { id: true, tenantId: true } })
+    if (!i) throw new NotFoundError('Intern', req.params.id)
+    return { internId: i.id, tenantId: i.tenantId, items: await workLocationsOf({ kind: 'intern', id: i.id }, i.tenantId) }
+  })
 
-    // Every location must be a live Location of the EMPLOYEE's company (never trust a client id).
-    const locs = ids.length
-      ? await prisma.location.findMany({ where: { id: { in: ids }, tenantId: emp.tenantId, isActive: true, deletedAt: null }, select: { id: true, name: true } })
-      : []
-    const foreign = ids.filter((id) => !locs.some((l) => l.id === id))
-    if (foreign.length) {
-      throw new AppError('LOCATION_NOT_IN_COMPANY', 'Every work location must be a live location of the employee\'s company', 422, { locationIds: foreign })
-    }
-
-    const before = await workLocationsOf(emp.id, emp.tenantId)
-    const primaryLocationId = locItems.find((i) => i.isPrimary)?.locationId ?? null
-    const now = new Date()
-    const moved: string[] = []
-    await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hr-work-locations:${emp.id}`}))`
-      const existingPins = await tx.hrWorkLocation.findMany({ where: { employeeId: emp.id, locationId: null }, select: ROW_SELECT })
-      // An id must be one of THIS employee's pins (a foreign or company-Location row id is never trusted).
-      const unknown = pinIds.filter((id) => !existingPins.some((p) => p.id === id))
-      if (unknown.length) throw new AppError('WORK_PIN_NOT_FOUND', 'A map pin in the list is not one of this employee\'s pins', 422, { ids: unknown })
-
-      await tx.hrWorkLocation.deleteMany({ where: { employeeId: emp.id, locationId: { not: null, notIn: ids } } })
-      await tx.hrWorkLocation.deleteMany({ where: { employeeId: emp.id, locationId: null, id: { notIn: pinIds } } })
-      for (const i of locItems) {
-        await tx.hrWorkLocation.upsert({
-          where: { employeeId_locationId: { employeeId: emp.id, locationId: i.locationId } },
-          create: { tenantId: emp.tenantId, employeeId: emp.id, locationId: i.locationId, radiusMetres: i.radiusMetres ?? null, isPrimary: !!i.isPrimary, createdById: req.staffUser!.id },
-          update: { radiusMetres: i.radiusMetres ?? null, isPrimary: !!i.isPrimary },
-        })
-      }
-      for (const i of pinItems) {
-        const cur = i.id ? existingPins.find((p) => p.id === i.id)! : null
-        const live = { label: i.label, latitude: i.latitude, longitude: i.longitude, radiusMetres: i.radiusMetres ?? null, isPrimary: !!i.isPrimary }
-        const changed = !cur || pinMoved(cur, i)
-        // The CEO's own add / move is the approval (there is no one above).
-        const ceoApproves = isCeo && changed
-          ? { fenceLatitude: i.latitude, fenceLongitude: i.longitude, fenceRadiusMetres: i.radiusMetres ?? null, fencePinApprovedAt: now, fencePinApprovedById: req.staffUser!.id, fencePinRejected: Prisma.DbNull }
-          : {}
-        const row = cur
-          ? await tx.hrWorkLocation.update({ where: { id: cur.id }, data: { ...live, ...ceoApproves }, select: ROW_SELECT })
-          : await tx.hrWorkLocation.create({ data: { tenantId: emp.tenantId, employeeId: emp.id, ...live, ...ceoApproves, createdById: req.staffUser!.id }, select: ROW_SELECT })
-        if (changed && workPinPending(row)) moved.push(row.id)
-      }
-      // A primary Location is the employee's Branch Location. A primary pin or an empty set leaves the branch as it
-      // was (HR clears it on the profile).
-      if (primaryLocationId && primaryLocationId !== emp.locationId) {
-        await tx.hrEmployee.update({ where: { id: emp.id }, data: { locationId: primaryLocationId } })
-      }
-    })
-    const after = await workLocationsOf(emp.id, emp.tenantId)
-    const auditView = (b: typeof after) => b.map((x) => x.kind === 'location'
-      ? { locationId: x.locationId, radiusMetres: x.radiusMetres, isPrimary: x.isPrimary }
-      : { pinId: x.id, label: x.label, latitude: x.latitude, longitude: x.longitude, radiusMetres: x.radiusMetres, isPrimary: x.isPrimary, status: x.status })
-    await audit({
-      category: 'identity', action: 'hr.work_locations.update', entity: 'HrEmployee', entityId: emp.id,
-      userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: emp.tenantId,
-      before: { items: auditView(before) }, after: { items: auditView(after) },
-    })
-    // A new / moved pin waits for the CEO (bell + approvals inbox), queued after the commit.
-    for (const id of moved) {
-      const w = after.find((x) => x.id === id)
-      approvalWaiting('work_pin', id, { round: `${id}:${w && w.kind === 'pin' ? `${w.latitude},${w.longitude},${w.radiusMetres ?? ''}` : ''}:${now.toISOString()}`, actorId: req.staffUser!.id })
-    }
-    return { employeeId: emp.id, tenantId: emp.tenantId, items: after }
+  fastify.put<{ Params: { id: string } }>('/interns/:id/work-locations', { preHandler: requireAuth(...HR_TEAM) }, async (req) => {
+    await assertInternHr(req)
+    const body = itemsBody.parse(req.body)
+    const i = await prisma.intern.findFirst({ where: { id: req.params.id, ...(await scopeTenantWhere(req, 'write')) }, select: { id: true, tenantId: true, userId: true } })
+    if (!i) throw new NotFoundError('Intern', req.params.id)
+    return { internId: i.id, tenantId: i.tenantId, items: await saveWorkLocations(req, { kind: 'intern', id: i.id }, { ...i, locationId: null }, body) }
   })
 
   // ── The CEO's queue of employee work pins (approval type work_pin; the same shape as /locations/fence-pins).
@@ -210,11 +249,12 @@ export async function workLocationRoutes(fastify: FastifyInstance) {
     const scope = await scopeTenantWhere(req, 'read')
     const rows = await prisma.hrWorkLocation.findMany({
       where: { ...scope, locationId: null },
-      select: { ...ROW_SELECT, employee: { select: { fullName: true, employeeCode: true } } },
+      select: { ...ROW_SELECT, employee: { select: { fullName: true, employeeCode: true } }, intern: { select: { fullName: true, internCode: true } } },
       orderBy: { updatedAt: 'asc' },
     })
     const items = rows.map((w) => ({
-      id: w.id, tenantId: w.tenantId, employeeId: w.employeeId, employeeName: w.employee.fullName, employeeCode: w.employee.employeeCode,
+      id: w.id, tenantId: w.tenantId, employeeId: w.employeeId, internId: w.internId,
+      employeeName: w.employee?.fullName ?? w.intern?.fullName ?? '—', employeeCode: w.employee?.employeeCode ?? w.intern?.internCode ?? null, isIntern: !!w.internId,
       label: w.label, updatedAt: w.updatedAt, pending: workPinPending(w), ...pinView(w),
     }))
     return { items: req.query.status === 'pending' ? items.filter((i) => i.pending) : items }
@@ -248,7 +288,7 @@ export async function workLocationRoutes(fastify: FastifyInstance) {
     if (n.count === 0) throw new AppError('PIN_CHANGED', 'The map pin was changed while you were looking — open it again', 409)
     await auditApproval(req, {
       type: 'work_pin', id: w.id, tenantId: w.tenantId, decision: 'approve', grant, entity: 'HrWorkLocation',
-      metadata: { employeeId: w.employeeId, label: w.label, latitude: body.latitude, longitude: body.longitude, radiusMetres: body.radiusMetres, before: { latitude: w.fenceLatitude, longitude: w.fenceLongitude, radiusMetres: w.fenceRadiusMetres }, note: body.note ?? null },
+      metadata: { employeeId: w.employeeId, internId: w.internId, label: w.label, latitude: body.latitude, longitude: body.longitude, radiusMetres: body.radiusMetres, before: { latitude: w.fenceLatitude, longitude: w.fenceLongitude, radiusMetres: w.fenceRadiusMetres }, note: body.note ?? null },
     })
     return { id: w.id, approved: true }
   })
@@ -265,7 +305,7 @@ export async function workLocationRoutes(fastify: FastifyInstance) {
     if (n.count === 0) throw new AppError('PIN_CHANGED', 'The map pin was changed while you were looking — open it again', 409)
     await auditApproval(req, {
       type: 'work_pin', id: w.id, tenantId: w.tenantId, decision: 'reject', grant, entity: 'HrWorkLocation',
-      metadata: { employeeId: w.employeeId, label: w.label, latitude: body.latitude, longitude: body.longitude, radiusMetres: body.radiusMetres, note: body.note },
+      metadata: { employeeId: w.employeeId, internId: w.internId, label: w.label, latitude: body.latitude, longitude: body.longitude, radiusMetres: body.radiusMetres, note: body.note },
     })
     return { id: w.id, rejected: true }
   })

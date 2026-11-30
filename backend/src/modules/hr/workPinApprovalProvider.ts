@@ -16,7 +16,9 @@ interface Pin { latitude: number | null; longitude: number | null; radiusMetres:
 interface Row {
   id: string
   tenantId: string
-  employeeId: string
+  employeeId: string | null
+  internId?: string | null
+  isIntern?: boolean
   employeeName: string
   employeeCode: string | null
   label: string | null
@@ -40,7 +42,7 @@ export const workPins: ApprovalProvider = {
     if (res === null) return null
     return (res.items ?? []).map((r): ApprovalItem => {
       const body = { latitude: r.pin.latitude, longitude: r.pin.longitude, radiusMetres: r.pin.radiusMetres }
-      const link = `/hr/employees/${encodeURIComponent(r.employeeId)}`
+      const link = r.internId ? `/hr/interns/${encodeURIComponent(r.internId)}` : `/hr/employees/${encodeURIComponent(r.employeeId ?? '')}`
       return {
         type: 'work_pin',
         id: r.id,
@@ -50,7 +52,7 @@ export const workPins: ApprovalProvider = {
         title: `Work map pin — ${r.label ?? 'pin'} (${r.employeeName})`,
         subtitle: r.approved ? 'The pin or radius was changed' : 'New pin',
         facts: [
-          { label: 'Employee', value: r.employeeCode ? `${r.employeeName} (${r.employeeCode})` : r.employeeName },
+          { label: r.isIntern ? 'Intern' : 'Employee', value: r.employeeCode ? `${r.employeeName} (${r.employeeCode})` : r.employeeName },
           { label: 'New pin', value: where(r.pin) },
           { label: 'On the map', value: map(r.pin) },
           { label: 'Approved now', value: r.approved ? where(r.approved) : 'None — punches here are out of area until a pin is approved' },

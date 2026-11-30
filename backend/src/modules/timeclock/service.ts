@@ -96,7 +96,7 @@ export async function clockIn(actor: Actor, body: PunchBody, ip?: string) {
   // against that company's work locations and office networks, and kept as the intern's attendance there.
   const internRow = emp ? null : await internOfLogin(actor.id)
   const tenantId = internRow?.tenantId ?? activeTenantId
-  const verdict = await enforceClockInPolicy(tenantId, actor.role, body, { employeeId: emp?.id ?? null, kind: 'in', ip })
+  const verdict = await enforceClockInPolicy(tenantId, actor.role, body, { employeeId: emp?.id ?? null, internId: internRow?.id ?? null, kind: 'in', ip })
   if (open?.missed) await closeMissedOutFor(actor.id, now)
   // One check-in at a time per login: two tabs (or the sign-in and the shell's
   // daily check) racing must not both write an 'in'. Re-read the last punch
@@ -146,7 +146,8 @@ export async function clockOut(actor: Actor, body: PunchBody = {}, ip?: string) 
   const tenantId = open.tenantId ?? actor.tenantId
   const emps = await prisma.hrEmployee.findMany({ where: { userId: actor.id, status: { in: ['active', 'on_leave'] } } })
   const empThere = tenantId ? emps.find((e) => e.tenantId === tenantId) ?? null : null
-  const verdict = tenantId ? await enforceClockInPolicy(tenantId, actor.role, body, { employeeId: empThere?.id ?? null, kind: 'out', ip }) : null
+  const internThere = tenantId && !empThere ? await internOfLogin(actor.id).then((i) => (i && i.tenantId === tenantId ? i : null)) : null
+  const verdict = tenantId ? await enforceClockInPolicy(tenantId, actor.role, body, { employeeId: empThere?.id ?? null, internId: internThere?.id ?? null, kind: 'out', ip }) : null
   const log = await prisma.clockLog.create({
     data: {
       userId: actor.id, type: 'out', lat: body.lat ?? null, lng: body.lng ?? null, selfieUrl: body.selfieUrl ?? null, ipAddress: ip ?? null,

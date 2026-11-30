@@ -82,11 +82,12 @@ const NOT_JUDGED: ClockInVerdict = {
  * The anchors a punch by this employee is measured from: their own work locations that are live and have a map
  * pin, in the punch's company; none → every located location of the company.
  */
-export async function anchorsFor(tenantId: string, employeeId: string | null, companyAnchors: GeofenceAnchor[]): Promise<{ anchors: GeofenceAnchor[]; fromWorkLocations: boolean; workLocationIds?: string[] }> {
-  if (employeeId) {
+export async function anchorsFor(tenantId: string, employeeId: string | null, companyAnchors: GeofenceAnchor[], internId: string | null = null): Promise<{ anchors: GeofenceAnchor[]; fromWorkLocations: boolean; workLocationIds?: string[] }> {
+  // An intern's own work locations are read the same way (owner, 2026-11-30) — an employee record wins.
+  if (employeeId || internId) {
     const rows = await prisma.hrWorkLocation.findMany({
       where: {
-        tenantId, employeeId,
+        tenantId, ...(employeeId ? { employeeId } : { internId: internId! }),
         OR: [{ location: { tenantId, isActive: true, deletedAt: null } }, { locationId: null }],
       },
       select: {
@@ -129,7 +130,7 @@ export async function enforceClockInPolicy(
   tenantId: string,
   role: string | null,
   body: PunchWhere,
-  opts: { employeeId?: string | null; kind?: 'in' | 'out'; ip?: string | null } = {},
+  opts: { employeeId?: string | null; internId?: string | null; kind?: 'in' | 'out'; ip?: string | null } = {},
 ): Promise<ClockInVerdict> {
   if (isGeofenceExempt(role)) return NOT_JUDGED
   const kind = opts.kind ?? 'in'
@@ -144,7 +145,7 @@ export async function enforceClockInPolicy(
   const hasFix = body.lat != null && body.lng != null
   if (kind === 'out' && !hasFix && !net?.locationId) return { ...NOT_JUDGED, enforced: cfg.enforced }
 
-  const { anchors, fromWorkLocations, workLocationIds } = await anchorsFor(tenantId, opts.employeeId ?? null, cfg.anchors)
+  const { anchors, fromWorkLocations, workLocationIds } = await anchorsFor(tenantId, opts.employeeId ?? null, cfg.anchors, opts.internId ?? null)
   if (net?.locationId) {
     const loc = await prisma.location.findFirst({ where: { id: net.locationId, tenantId, deletedAt: null }, select: { id: true, name: true } })
     if (loc) {

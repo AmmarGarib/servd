@@ -19,13 +19,14 @@ import { MonthDays } from '../../../../components/hr/interns/MonthDays'
 import { AttendanceLegend, type AttendanceIntern } from '../../../../components/hr/interns/AttendanceTab'
 import { ActionDialog, Badge, ErrorBox, Fact, LoadState, Note, PdfActions, Tabs } from '../../../../components/hr/interns/ui'
 import { RecordFiles } from '../../../../components/files/RecordFiles'
+import { WorkLocationsCard } from '../../../../components/hr/WorkLocationsCard'
 import { PayslipPdfButtons } from '../../../../components/hr/SalaryBreakup'
 import { useConfirm } from '@/components/ui/ConfirmDialog'
 import { Modal } from '../../../../components/hr/HrShell'
 import { Select } from '@/components/ui/Select'
 import { inp } from '../../../../lib/hr'
 
-const TABS = [['overview', 'Overview'], ['attendance', 'Attendance'], ['stipends', 'Stipends'], ['documents', 'Documents'], ['certificates', 'Certificates'], ['history', 'History']] as const
+const TABS = [['overview', 'Overview'], ['attendance', 'Attendance'], ['locations', 'Work locations'], ['stipends', 'Stipends'], ['documents', 'Documents'], ['certificates', 'Certificates'], ['history', 'History']] as const
 type Tab = (typeof TABS)[number][0]
 type Dialog = null | 'extend' | 'complete' | 'terminate' | 'reject' | 'login' | 'generate' | 'reissue'
 
@@ -104,6 +105,7 @@ export default function InternProfilePage() {
             ? <div className="max-w-4xl"><InternForm mode="edit" intern={i} onSaved={() => { setEditing(false); refresh() }} onCancel={() => setEditing(false)} /></div>
             : <Overview i={i} lk={lk} canLink={isHrAdmin} onLink={() => setDialog('login')} />)}
           {tab === 'attendance' && <AttendanceView i={i} lk={lk} canMark={isHrAdmin && (i.status === 'active' || closed)} />}
+          {tab === 'locations' && <div className="max-w-4xl"><WorkLocationsCard owner="intern" ownerId={i.id} tenantId={i.tenantId} /></div>}
           {tab === 'stipends' && <Stipends i={i} />}
           {tab === 'documents' && (
             <div className="rounded-2xl p-4 sm:p-5 max-w-3xl" style={card}>

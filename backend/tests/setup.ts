@@ -298,6 +298,9 @@ async function applyRawSqlObjects(prisma: PrismaClient): Promise<void> {
   // Work locations as map pins (2026-10-27): exactly one of a Location / a pin, the fence pair and radius CHECKs.
   for (const statement of migrationSection('20261027200000_work_location_pins',
     '-- ─── SQL-only objects', '-- ─── end SQL-only objects')) await applyIdempotent(prisma, statement)
+  // Work locations for interns (2026-11-30): a row belongs to an employee OR an intern.
+  for (const statement of migrationSection('20261130100000_intern_work_locations',
+    '-- ─── SQL-only objects', '-- ─── end SQL-only objects')) await applyIdempotent(prisma, statement)
   // Void & re-issue (2026-10-21): the tender-reference and no-food / no-money-returned CHECKs.
   for (const statement of migrationSection('20261021140000_shift_correction_reissue',
     '-- ─── SQL-only objects')) await applyIdempotent(prisma, statement)

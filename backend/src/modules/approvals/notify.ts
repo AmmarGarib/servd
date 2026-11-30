@@ -393,8 +393,8 @@ async function describeInner(type: ApprovalType, id: string): Promise<ApprovalFa
       return l && { ref: `Time-clock map pin of ${l.name}` }
     }
     case 'work_pin': {
-      const w = await db.hrWorkLocation.findUnique({ where: { id }, select: { label: true, employee: { select: { fullName: true } } } })
-      return w && { ref: `Work map pin "${w.label ?? 'pin'}" of ${w.employee.fullName}` }
+      const w = await db.hrWorkLocation.findUnique({ where: { id }, select: { label: true, employee: { select: { fullName: true } }, intern: { select: { fullName: true } } } })
+      return w && { ref: `Work map pin "${w.label ?? 'pin'}" of ${w.employee?.fullName ?? w.intern?.fullName ?? 'a person'}` }
     }
     case 'shift_correction': {
       const c = await db.shiftCorrection.findUnique({ where: { id }, select: { shiftId: true, businessDay: true, _count: { select: { items: true } } } })

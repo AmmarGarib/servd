@@ -499,19 +499,19 @@ model LoginOffboardRequest {
 /// A paid cash voucher finance asked to void, waiting for the CEO (owner, 2026-11-18; trustops/voucherVoid.ts).
 /// tenantId = the voucher's company; voucherId a plain id. One pending per voucher (partial unique, SQL only).
 model CashVoucherVoidRequest {
-  id            String    @id @default(uuid())
-  tenantId      String
-  voucherId     String
-  reason        String
-  status        String    @default("pending") // pending | approved | rejected | withdrawn
+  id              String    @id @default(uuid())
+  tenantId        String
+  voucherId       String
+  reason          String
+  status          String    @default("pending") // pending | approved | rejected | withdrawn
   /// A pay-back voucher only: the bill's CORRECT sales tax — the excess is credited before the fresh voucher is raised.
   correctTaxCents Int?
-  requestedById String
-  decidedById   String?
-  decidedAt     DateTime?
-  decisionNote  String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  requestedById   String
+  decidedById     String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([tenantId, status])
   @@index([voucherId])
@@ -773,6 +773,8 @@ model Intern {
   slips        InternStipendSlip[]
   certificates InternCertificate[]
   trackees     MarketingTrackee[]
+
+  workLocations HrWorkLocation[]
 
   @@unique([tenantId, internCode])
   @@index([tenantId, status])
@@ -3116,7 +3118,7 @@ model WasteLog {
 
 // BOOKS-06: money columns on this model are BIGINT paisa (lib/money.ts returns them as JS numbers).
 model Supplier {
-  id                  String    @id @default(uuid())
+  id                  String          @id @default(uuid())
   // Tenant the supplier belongs to. Procurement is multi-tenant — GS Foods
   // Bukhari's chicken vendor isn't visible to GS x Viva Clifton. PurchaseOrder
   // / SupplierBill / SupplierPayment all scope through this relation, so we
@@ -3136,17 +3138,17 @@ model Supplier {
   address             String?
   taxId               String? // NTN / STRN
   notes               String?
-  paymentTermsDays    Int       @default(30)
+  paymentTermsDays    Int             @default(30)
   leadTimeDays        Int?
-  openingBalanceCents BigInt    @default(0)
+  openingBalanceCents BigInt          @default(0)
   // The day the opening balance is brought forward at (the company's go-live
   // for this supplier). Its ledger postings are dated at it; null = createdAt.
-  openingBalanceDate  DateTime? @db.Date
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  openingBalanceDate  DateTime?       @db.Date
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
   deletedAt           DateTime?
   // Withholding (H8/H28, wave B) — the ONE vendor master (OpEx/CapEx vendors are Suppliers).
-  filerStatus         String    @default("unknown") // filer | non_filer | exempt | unknown (unknown = filer rate + 'Check ATL' warning)
+  filerStatus         String          @default("unknown") // filer | non_filer | exempt | unknown (unknown = filer rate + 'Check ATL' warning)
   whtExemptCertNo     String? // s.153 exemption certificate (belongs to the supplier, never per payment)
   whtExemptUntil      DateTime?
   defaultTaxAuthority String? // fbr | srb | pra | kpra | bra — who usually charges us sales tax
@@ -3158,7 +3160,7 @@ model Supplier {
   // servd. just like the ingredient master list"). Null = a system supplier or a legacy company-less row. One LIVE
   // account per master per company (SQL partial unique suppliers_tenant_master_live_key).
   masterSupplierId    String?
-  masterSupplier      SupplierMaster?        @relation(fields: [masterSupplierId], references: [id], onDelete: SetNull)
+  masterSupplier      SupplierMaster? @relation(fields: [masterSupplierId], references: [id], onDelete: SetNull)
 
   assignedStaff  User?                  @relation("SupplierAssignee", fields: [assignedStaffId], references: [id], onDelete: SetNull)
   tenant         Tenant?                @relation("TenantSuppliers", fields: [tenantId], references: [id], onDelete: SetNull)
@@ -9998,7 +10000,10 @@ model PosConnectorChange {
 model HrWorkLocation {
   id                   String    @id @default(uuid())
   tenantId             String
-  employeeId           String
+  // The owner: an employee OR an intern (owner, 2026-11-30: "Yes, build it" — interns get work locations too), exactly
+  // one — CHECK hr_work_locations_owner_chk.
+  employeeId           String?
+  internId             String?
   // EITHER a company Location (locationId) OR a custom map pin of this employee only (label + latitude + longitude;
   // owner, 2026-10-27: "make work locations a system in which i can add multiple pin locations"). CHECK
   // hr_work_locations_kind_chk. For a Location, radiusMetres is the per-employee radius; for a pin it is the pin's
@@ -10022,11 +10027,14 @@ model HrWorkLocation {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @default(now()) @updatedAt
 
-  tenant   Tenant     @relation("TenantHrWorkLocations", fields: [tenantId], references: [id])
-  employee HrEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  location Location?  @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  tenant   Tenant      @relation("TenantHrWorkLocations", fields: [tenantId], references: [id])
+  employee HrEmployee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  intern   Intern?     @relation(fields: [internId], references: [id], onDelete: Cascade)
+  location Location?   @relation(fields: [locationId], references: [id], onDelete: Restrict)
 
   @@unique([employeeId, locationId])
+  @@unique([internId, locationId])
+  @@index([internId])
   @@index([tenantId])
   @@index([locationId])
   @@map("hr_work_locations")
