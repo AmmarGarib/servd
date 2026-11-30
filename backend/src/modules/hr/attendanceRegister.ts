@@ -8,6 +8,16 @@
 // OT Hours = APPROVED overtime records for the employee and date (approvedHours, else quantity — the same reading
 // payroll's prefill uses), whether or not payroll has paid them; on a day with no approved request, the punch
 // overtime of that day's record (owner, 2026-10-22 — attendanceDays.ts rule B; paid only when HR adds it).
+//
+// DAYS WITH NO RECORD (owner, 2026-11-30: "Add a filter in attendance to check In/Out/Absent, employee wise, and day
+// off filter also … HR could just select the employee and filter his absents or day off"). A no-check-in absence and
+// a weekly off have no attendance record, so the register lists them as COMPUTED rows (id `gap:<employeeId>:<date>`,
+// `computed: true`, never stored): for the picked employee (≤ 92 days) or everyone (≤ 31 days), each day inside the
+// days employed and up to today with no attendance record reads attendanceDays.ts dayKindsBetween — the rota's and
+// payroll's own reading: working + past → Absent, working + today → Not checked in yet, off → Off day, leave → On
+// leave, holiday → Holiday. `status` filters the finished rows: a category, or `in` (checked in, not out) / `out`
+// (checked out) / `leave` / `not_in`. `summary` counts every status before that filter. Company scope as before: an
+// employee outside the companies in view gives no rows.
 
 import type { FastifyRequest } from 'fastify'
 import { serviceClient as prisma } from '../../lib/prisma.js'
@@ -18,7 +28,8 @@ import { fromMatrix, type ReportColumnType } from '../../lib/reportExport.js'
 import { getFormat, employeeLabelsAcross, getSettings } from './service.js'
 import { attendanceKeys, minutesLate, flagMissingPunches, type PunchEntry } from './attendance.js'
 import { rotaFor, ymd, toMinutes, type RotaCell } from './rota.js'
-import { punchOvertimeForRecords } from './attendanceDays.js'
+import { punchOvertimeForRecords, dayKindsBetween } from './attendanceDays.js'
+import { pktToday } from './logic.js'
 
 export const ATTENDANCE_REGISTER_COLUMNS = [
   'Attendance Date', 'Attendance Day', 'Shift Code', 'Employee ID', 'Employee Name', 'Department', 'Time In', 'Time Out',
@@ -28,15 +39,28 @@ export const ATTENDANCE_REGISTER_COLUMNS = [
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const STATUS_LABEL: Record<string, string> = {
   present: 'Present', late: 'Late', absent: 'Absent', half_day: 'Half day', missing_punch: 'Missing punch',
-  off_day: 'Off day', holiday: 'Holiday', early_departure: 'Early departure',
+  off_day: 'Off day', holiday: 'Holiday', early_departure: 'Early departure', leave: 'On leave', not_in: 'Not checked in yet',
 }
+/** How long a range may be for days with no record to be worked out for EVERYONE (one employee: the whole 92). */
+const GAP_DAYS_ALL = 31
 /** Records that are not part of the register: cancelled, rejected or never submitted. */
 const EXCLUDED = ['draft', 'rejected', 'cancelled']
 const MAX_ROWS = 5000
 
 export interface RegisterQuery { from?: string; to?: string; employeeId?: string; locationId?: string; status?: string }
-export interface RegisterRow { id: string; employeeId: string | null; manual: boolean; values: string[]; /** The GPS fix at check-in, for a map link. */ checkIn: { lat: number; lng: number } | null }
-export interface Register { columns: readonly string[]; rows: RegisterRow[] }
+export interface RegisterRow {
+  id: string; employeeId: string | null; manual: boolean; values: string[]
+  /** The GPS fix at check-in, for a map link. */ checkIn: { lat: number; lng: number } | null
+  /** The row's status key (a category, or leave / not_in). */ statusKey: string
+  /** true = a day with no attendance record, worked out from the rota (not a stored record — cannot be opened). */ computed?: boolean
+}
+export interface Register {
+  columns: readonly string[]; rows: RegisterRow[]
+  /** Rows per status key before the status filter (+ `in` = checked in and not out, `out` = checked out). */
+  summary: Record<string, number>
+  /** false when days with no record were NOT worked out (everyone over more than 31 days). */
+  gapsIncluded: boolean
+}
 
 /** Minutes as H:MM; blank for none. */
 export const hmm = (mins: number | null | undefined): string =>
@@ -70,7 +94,7 @@ export async function buildAttendanceRegister(req: FastifyRequest, q: RegisterQu
   if (q.from && q.to && (Date.parse(q.to) - Date.parse(q.from)) / 86_400_000 > 92) throw new AppError('RANGE_TOO_LONG', 'Pick at most 92 days', 400)
   const w = await scopeTenantWhere(req, 'read')
   const tenantIds = typeof w.tenantId === 'string' ? [w.tenantId] : w.tenantId.in
-  if (!tenantIds.length) return { columns: ATTENDANCE_REGISTER_COLUMNS, rows: [] }
+  if (!tenantIds.length) return { columns: ATTENDANCE_REGISTER_COLUMNS, rows: [], summary: {}, gapsIncluded: false }
   // Days punched in and never out show as missing punches (the records list does the same).
   await Promise.all(tenantIds.map((t) => flagMissingPunches(t)))
 
@@ -78,7 +102,6 @@ export async function buildAttendanceRegister(req: FastifyRequest, q: RegisterQu
     where: {
       tenantId: { in: tenantIds }, section: 'attendance', status: { notIn: EXCLUDED },
       ...(q.employeeId && { employeeId: q.employeeId }),
-      ...(q.status && { category: q.status }),
       ...((q.from || q.to) && { startDate: { ...(q.from && { gte: new Date(`${q.from}T00:00:00.000Z`) }), ...(q.to && { lte: new Date(`${q.to}T00:00:00.000Z`) }) } }),
     },
     include: { employee: { select: { id: true, tenantId: true, userId: true, employeeCode: true, fullName: true, departmentId: true, designationId: true, gradeId: true, locationId: true, managerId: true } } },
@@ -197,10 +220,77 @@ export async function buildAttendanceRegister(req: FastifyRequest, q: RegisterQu
       label(r.employee?.departmentId) ?? '', timeIn, timeOut, hmm(r.quantity), early, ot, sourceText(d, r.status, punches), location,
       locName.get(branchOf(r)) ?? '', STATUS_LABEL[r.category ?? ''] ?? (r.category ?? ''), str(d['remarks']),
     ]
-    return { id: r.id, employeeId: r.employeeId, manual, values, checkIn: fix }
+    return { id: r.id, employeeId: r.employeeId, manual, values, checkIn: fix, statusKey: r.category ?? '' } as RegisterRow
   })
-  rows.sort((a, b) => a.values[0]!.localeCompare(b.values[0]!) || a.values[3]!.localeCompare(b.values[3]!))
-  return { columns: ATTENDANCE_REGISTER_COLUMNS, rows }
+
+  // ── Days with no attendance record (see the header): worked out from the rota, never stored.
+  const DAY_MS = 86_400_000
+  const todayMs = pktToday().getTime()
+  const loMs = q.from ? Date.parse(`${q.from}T00:00:00.000Z`) : NaN
+  const hiMs = q.to ? Math.min(Date.parse(`${q.to}T00:00:00.000Z`), todayMs) : NaN
+  const gapsIncluded = !Number.isNaN(loMs) && !Number.isNaN(hiMs) && (!!q.employeeId || (hiMs - loMs) / DAY_MS < GAP_DAYS_ALL)
+  if (gapsIncluded && loMs <= hiMs) {
+    const people = await prisma.hrEmployee.findMany({
+      where: {
+        tenantId: { in: tenantIds },
+        ...(q.employeeId ? { id: q.employeeId } : { status: { not: 'separated' } }),
+        ...(q.locationId && { locationId: q.locationId }),
+        OR: [{ joiningDate: null }, { joiningDate: { lte: new Date(hiMs) } }],
+        AND: [{ OR: [{ lastWorkingDay: null }, { lastWorkingDay: { gte: new Date(loMs) } }] }],
+      },
+      select: { id: true, tenantId: true, userId: true, locationId: true, employeeCode: true, fullName: true, departmentId: true, status: true, joiningDate: true, lastWorkingDay: true },
+    })
+    // Someone who has left with no last working day on file is not listed day by day (HR records the date first).
+    const listed = people.filter((e) => q.employeeId || e.lastWorkingDay || ['active', 'on_leave'].includes(e.status))
+    // A day with ANY attendance record that still stands or waits is taken — the record row speaks for it.
+    const taken = new Set((await prisma.hrRecord.findMany({
+      where: { tenantId: { in: tenantIds }, section: 'attendance', status: { notIn: EXCLUDED }, employeeId: { in: listed.map((e) => e.id) }, startDate: { gte: new Date(loMs), lte: new Date(hiMs) } },
+      select: { employeeId: true, startDate: true },
+    })).map((r) => `${r.employeeId}:${r.startDate ? ymd(r.startDate) : ''}`))
+    const gapLabel = await employeeLabelsAcross(listed.map((e) => ({ ...e, designationId: null, gradeId: null, managerId: null })))
+    const gapLocs = new Map((await prisma.location.findMany({ where: { tenantId: { in: tenantIds }, id: { in: Array.from(new Set(listed.flatMap((e) => (e.locationId ? [e.locationId] : [])))) } }, select: { id: true, name: true } })).map((l) => [l.id, l.name]))
+    const dayOf = (d: Date | null) => (d ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) : null)
+    for (const t of new Set(listed.map((e) => e.tenantId))) {
+      const mine = listed.filter((e) => e.tenantId === t)
+      const docksFrom = (await getSettings(t)).absentWithoutPunchFrom
+      const docksMs = docksFrom && /^\d{4}-\d{2}-\d{2}$/.test(docksFrom) ? Date.parse(`${docksFrom}T00:00:00.000Z`) : null
+      const kinds = await dayKindsBetween(t, mine, loMs, hiMs)
+      for (const e of mine) {
+        const join = dayOf(e.joiningDate), last = dayOf(e.lastWorkingDay)
+        for (const d of kinds.get(e.id) ?? []) {
+          if (rows.length >= MAX_ROWS) break
+          if ((join != null && d.day < join) || (last != null && d.day > last)) continue
+          const date = ymd(new Date(d.day))
+          if (taken.has(`${e.id}:${date}`) || d.kind === 'none') continue
+          const statusKey = d.kind === 'off' ? 'off_day' : d.kind === 'leave' ? 'leave' : d.kind === 'holiday' ? 'holiday' : d.day < todayMs ? 'absent' : 'not_in'
+          const seg = d.cell?.kind === 'shift' ? d.cell.segments : []
+          const remark = statusKey === 'absent'
+            ? (docksMs != null && d.day >= docksMs ? 'No check-in recorded — payroll counts this day absent' : 'No check-in recorded')
+            : statusKey === 'off_day' ? 'Day off on the rota' : statusKey === 'leave' ? 'Approved leave' : statusKey === 'holiday' ? 'Holiday' : 'Working day — no check-in yet'
+          rows.push({
+            id: `gap:${e.id}:${date}`, employeeId: e.id, manual: false, checkIn: null, statusKey, computed: true,
+            values: [
+              date, WEEKDAY_NAMES[new Date(d.day).getUTCDay()]!, seg[0]?.shiftName ?? '', e.employeeCode, e.fullName, gapLabel(e.departmentId) ?? '',
+              '', '', '', '', '', 'No record', '', (e.locationId && gapLocs.get(e.locationId)) || '', STATUS_LABEL[statusKey]!, remark,
+            ],
+          })
+        }
+      }
+    }
+  }
+
+  // Counts before the status filter; then the filter itself (a status key, or in / out by the times on the row).
+  const isIn = (r: RegisterRow) => !!r.values[6] && !r.values[7]
+  const isOut = (r: RegisterRow) => !!r.values[7]
+  const summary: Record<string, number> = {}
+  for (const r of rows) {
+    summary[r.statusKey] = (summary[r.statusKey] ?? 0) + 1
+    if (isIn(r)) summary['in'] = (summary['in'] ?? 0) + 1
+    if (isOut(r)) summary['out'] = (summary['out'] ?? 0) + 1
+  }
+  const shown = !q.status ? rows : q.status === 'in' ? rows.filter(isIn) : q.status === 'out' ? rows.filter(isOut) : rows.filter((r) => r.statusKey === q.status)
+  shown.sort((a, b) => a.values[0]!.localeCompare(b.values[0]!) || a.values[3]!.localeCompare(b.values[3]!))
+  return { columns: ATTENDANCE_REGISTER_COLUMNS, rows: shown, summary, gapsIncluded }
 }
 
 /** Distance in words: "120 m" / "3.4 km". */

@@ -2528,7 +2528,7 @@ export async function hrRoutes(fastify: FastifyInstance) {
   fastify.get<{ Querystring: { from?: string; to?: string; employeeId?: string; locationId?: string; status?: string; format?: string } }>('/attendance/register', { preHandler: HR_BACK_OFFICE }, async (req, reply) => {
     const { from, to, employeeId, locationId, status } = req.query
     const reg = await buildAttendanceRegister(req, { from, to, employeeId, locationId, status })
-    if (!req.query.format) return { columns: reg.columns, rows: reg.rows }
+    if (!req.query.format) return { columns: reg.columns, rows: reg.rows, summary: reg.summary, gapsIncluded: reg.gapsIncluded }
     return sendReportFor(req, reply, exportFormatOf(req.query.format, 'csv')!, 'hr-attendance', registerTable(reg, from, to))
   })
 

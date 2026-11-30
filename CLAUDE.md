@@ -3600,6 +3600,18 @@ Admin `components/hr/BulkAttendance.tsx`. Tests: `tests/hrBulkAttendance.test.ts
 who have left too (owner, 2026-11-30: a resigned employee's missing days could not be entered) — current staff first,
 the status shown; days after the last working day stay locked ("Not employed").
 
+**Attendance register: employee picker, In / Out / Absent / Day off (owner, 2026-11-30: "Add a filter in attendance to
+check In/Out/Absent, employee wise, and day off filter also").** The ONE register (`hr/attendanceRegister.ts`, `GET
+/hr/attendance/register`) — never a second list. A no-check-in absence and a weekly off have no record, so they are
+COMPUTED rows (id `gap:<employeeId>:<date>`, `computed`, never stored, in every export): for the picked `employeeId`
+(≤ 92 days) or everyone (≤ 31 days; else `gapsIncluded: false`), each day inside the days employed and up to today with
+no attendance record reads `attendanceDays.ts dayKindsBetween` — THE one rota / holiday reading, which
+`workingDaysBetween` (rule A, Mark present) now calls too: working + past → Absent, working + today → Not checked in
+yet, off → Off day, leave → On leave, holiday → Holiday. `status` = a category, or `in` (checked in, not out) / `out` /
+`leave` / `not_in`; `summary` counts every status before that filter. An employee outside the companies in view gives
+no rows. Admin `components/hr/AttendanceRegister.tsx`: Employee picker (people who left included), count chips that
+filter. Tests: `tests/attendanceRegisterGaps.test.ts`.
+
 ### Till flow (owner, 2026-10-20)
 
 Contract: `backend/src/modules/pos/TILL_FLOW.md` (the screens build against it —

@@ -82,19 +82,21 @@ export async function noPunchWorkingDays(
   return out
 }
 
+/** What a day is for a person, by the rota and the holidays of their branch (never by attendance). */
+export type DayKind = 'working' | 'off' | 'leave' | 'holiday' | 'none'
+
 /**
- * Each employee's WORKING days in [lo, hi] (UTC-midnight ms, one company): the
- * rota gives a shift and it is not a holiday for their branch — rule A's
- * reading of a working day, with the rota cell (its hours). The caller clips
- * the window (setting date, days employed, past days). Mark present for a date
- * range (routes.ts) reads the same days, so the two never disagree.
+ * Every day of [lo, hi] (UTC-midnight ms, one company) for each employee, as the rota and the holiday list read it:
+ * working (a shift, not a holiday for their branch), off (weekly off / an off exception), leave (approved leave),
+ * holiday, or none (no rota at all). THE one reading — workingDaysBetween (rule A, Mark present) and the attendance
+ * register's days with no record both come from here, so they never disagree.
  */
-export async function workingDaysBetween(
+export async function dayKindsBetween(
   tenantId: string,
   emps: Array<Emp & { locationId: string | null }>,
   lo: number, hi: number,
-): Promise<Map<string, Array<{ day: number; cell: RotaCell }>>> {
-  const out = new Map<string, Array<{ day: number; cell: RotaCell }>>()
+): Promise<Map<string, Array<{ day: number; kind: DayKind; cell: RotaCell | null }>>> {
+  const out = new Map<string, Array<{ day: number; kind: DayKind; cell: RotaCell | null }>>()
   if (!emps.length || lo > hi) return out
   const [holidays, holidayFmt, workLocs, cells] = await Promise.all([
     prisma.hrRecord.findMany({
@@ -118,15 +120,34 @@ export async function workingDaysBetween(
   }
   for (const e of emps) {
     const branches = new Set<string>([...(e.locationId ? [e.locationId] : []), ...workLocs.filter((w) => w.employeeId === e.id).flatMap((w) => (w.locationId ? [w.locationId] : []))])
-    const days: Array<{ day: number; cell: RotaCell }> = []
+    const days: Array<{ day: number; kind: DayKind; cell: RotaCell | null }> = []
     for (let d = lo; d <= hi; d += DAY_MS) {
-      const cell = cells.get(`${e.id}:${ymd(new Date(d))}`)
-      if (cell?.kind !== 'shift') continue
+      const cell = cells.get(`${e.id}:${ymd(new Date(d))}`) ?? null
       const hol = holidayAt.get(d)
-      if (hol && (hol.has('*') || Array.from(branches).some((b) => hol.has(b)))) continue
-      days.push({ day: d, cell })
+      const holiday = !!hol && (hol.has('*') || Array.from(branches).some((b) => hol.has(b)))
+      const kind: DayKind = cell?.kind === 'leave' ? 'leave' : cell?.kind === 'off' ? 'off' : cell?.kind === 'shift' ? (holiday ? 'holiday' : 'working') : 'none'
+      days.push({ day: d, kind, cell })
     }
     out.set(e.id, days)
+  }
+  return out
+}
+
+/**
+ * Each employee's WORKING days in [lo, hi] (UTC-midnight ms, one company): the
+ * rota gives a shift and it is not a holiday for their branch — rule A's
+ * reading of a working day, with the rota cell (its hours). The caller clips
+ * the window (setting date, days employed, past days). Mark present for a date
+ * range (routes.ts) reads the same days, so the two never disagree.
+ */
+export async function workingDaysBetween(
+  tenantId: string,
+  emps: Array<Emp & { locationId: string | null }>,
+  lo: number, hi: number,
+): Promise<Map<string, Array<{ day: number; cell: RotaCell }>>> {
+  const out = new Map<string, Array<{ day: number; cell: RotaCell }>>()
+  for (const [id, days] of await dayKindsBetween(tenantId, emps, lo, hi)) {
+    out.set(id, days.flatMap((d) => (d.kind === 'working' && d.cell ? [{ day: d.day, cell: d.cell }] : [])))
   }
   return out
 }
