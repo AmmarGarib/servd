@@ -3610,7 +3610,12 @@ no attendance record reads `attendanceDays.ts dayKindsBetween` — THE one rota 
 yet, off → Off day, leave → On leave, holiday → Holiday. `status` = a category, or `in` (checked in, not out) / `out` /
 `leave` / `not_in`; `summary` counts every status before that filter. An employee outside the companies in view gives
 no rows. Admin `components/hr/AttendanceRegister.tsx`: Employee picker (people who left included), count chips that
-filter. Tests: `tests/attendanceRegisterGaps.test.ts`.
+filter. Tests: `tests/attendanceRegisterGaps.test.ts`. **Interns too (owner, 2026-11-30: "Add the same filters for interns attendance also"):**
+HR → Interns → Attendance has an Intern picker, a Status filter and count chips (Present, Late, Absent, Not marked, Day
+off, Leave, Half day, In, Out); a filter swaps the month grid for a day-by-day list whose rows open the same mark menu.
+Worked out on the screen from the month already loaded (`components/hr/interns/AttendanceTab.tsx`, no API change): a
+working day with no mark is "Not marked" — never Absent, because the stipend pays it until HR marks it absent — and a
+non-working day with no mark is a Day off.
 
 ### Till flow (owner, 2026-10-20)
 

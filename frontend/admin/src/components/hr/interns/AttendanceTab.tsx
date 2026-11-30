@@ -2,8 +2,12 @@
 // HR → Interns → Attendance: a month grid (interns × days). Click a day to set its status; "Mark in bulk" fills a date
 // range for many interns at once. Interns do not clock in — HR (and the supervisor) mark them. Server rules (not
 // enrolled / outside the internship / future / payroll left draft) come back as messages.
+// Owner, 2026-11-30 ("Add the same filters for interns attendance also"): an Intern picker and In / Out / Absent / Day
+// off filters, as on the staff register. Worked out on this screen from the month already loaded (no second API): a
+// filter shows a day-by-day LIST; a working day with no mark is "Not marked" (the stipend pays it until HR marks it
+// absent), a non-working day with no mark is a Day off. Clicking a list row opens the same mark menu.
 
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../../lib/api'
 import { btnGhost, card, inp } from '../../../lib/hr'
@@ -21,6 +25,14 @@ export interface AttendanceIntern {
   workingDays: number[]; status: string; days: Record<string, DayMark>; summary: Record<string, number>
 }
 interface AttendanceData { month: string; days: string[]; interns: AttendanceIntern[] }
+
+/** Filters: a marked status, or one worked out here (in / out by the times, not_marked, day off incl. non-working days). */
+const FILTERS: Array<[string, string]> = [
+  ['present', 'Present'], ['late', 'Late'], ['absent', 'Absent'], ['not_marked', 'Not marked'], ['weekly_off', 'Day off'],
+  ['leave', 'Leave'], ['half_day', 'Half day'], ['in', 'In'], ['out', 'Out'],
+]
+const FILTER_LABEL: Record<string, string> = { ...Object.fromEntries(FILTERS), in: 'In (checked in, not out)', out: 'Out (checked out)', not_marked: 'Not marked (no check-in)' }
+interface DayRow { key: string; intern: AttendanceIntern; date: string; statusKey: string; mark: DayMark | null }
 
 export const cellTint = (s: AttendanceStatus) => `color-mix(in srgb, ${ATTENDANCE_TONE[s]} 16%, transparent)`
 
@@ -46,6 +58,8 @@ export function AttendanceTab() {
   const [err, setErr] = useState('')
   const [pick, setPick] = useState<{ intern: AttendanceIntern; date: string } | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
+  const [internId, setInternId] = useState('')
+  const [filter, setFilter] = useState('')
   const key = ['intern-attendance', month, departmentId]
   const { data, error, isLoading, refetch } = useQuery({
     queryKey: key,
@@ -60,6 +74,24 @@ export function AttendanceTab() {
   const labels = lk?.attendanceLabels
   const days = data?.days ?? daysOfMonth(month)
   const label = (s: AttendanceStatus) => labels?.[s] ?? ATTENDANCE_FALLBACK_LABEL[s]
+  const shownInterns = useMemo(() => (data?.interns ?? []).filter((i) => !internId || i.id === internId), [data, internId])
+  // Every intern-day of the month inside the internship and up to today, with its status (marked or worked out).
+  const dayRows = useMemo(() => {
+    const out: DayRow[] = []
+    for (const i of shownInterns) {
+      for (const d of days) {
+        if (d < ymd(i.startDate) || (!!i.lastDay && d > i.lastDay) || d > today) continue
+        const m = i.days[d] ?? null
+        const workDay = i.workingDays.includes(new Date(`${d}T00:00:00Z`).getUTCDay())
+        out.push({ key: `${i.id}:${d}`, intern: i, date: d, mark: m, statusKey: m ? m.status : workDay ? 'not_marked' : 'weekly_off' })
+      }
+    }
+    return out
+  }, [shownInterns, days, today])
+  const matches = (r: DayRow, f: string) => (f === 'in' ? !!r.mark?.checkIn && !r.mark.checkOut : f === 'out' ? !!r.mark?.checkOut : r.statusKey === f)
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map(([k]) => [k, dayRows.filter((r) => matches(r, k)).length])), [dayRows])
+  const listRows = useMemo(() => (filter ? dayRows.filter((r) => matches(r, filter)).sort((a, b) => a.date.localeCompare(b.date) || a.intern.fullName.localeCompare(b.intern.fullName)) : []), [dayRows, filter])
+  const statusText = (r: DayRow) => (r.mark ? label(r.mark.status) : r.statusKey === 'not_marked' ? 'Not marked' : 'Day off')
 
   return (
     <div className="space-y-4">
@@ -73,15 +105,70 @@ export function AttendanceTab() {
           <option value="">All departments</option>
           {(lk?.departments ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </Select>
+        <Select className={`${inp} !w-auto min-w-[11rem] max-w-[16rem]`} aria-label="Intern" value={internId} onChange={(e) => setInternId(e.target.value)}>
+          <option value="">All interns</option>
+          {(data?.interns ?? []).map((i) => <option key={i.id} value={i.id}>{i.fullName} ({i.internCode})</option>)}
+        </Select>
+        <Select className={`${inp} !w-auto min-w-[11rem]`} aria-label="Status" value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="">All statuses (month grid)</option>
+          {FILTERS.map(([k]) => <option key={k} value={k}>{FILTER_LABEL[k]}</option>)}
+        </Select>
         <button type="button" className={`${btnGhost} ml-auto`} onClick={() => setBulk(true)} disabled={!data || data.interns.length === 0}>Mark in bulk</button>
       </div>
-      <AttendanceLegend labels={labels} />
+      {data && data.interns.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by status">
+          {FILTERS.map(([k, l]) => {
+            const on = filter === k
+            return (
+              <button key={k} type="button" aria-pressed={on} onClick={() => setFilter(on ? '' : k)} title={FILTER_LABEL[k]}
+                className="rounded-full px-3 py-1 text-xs font-bold border"
+                style={on
+                  ? { background: 'rgb(var(--erp-accent-rgb) / 0.22)', borderColor: 'var(--erp-success)', color: 'var(--erp-success)' }
+                  : { background: 'rgb(var(--fg-rgb) / 0.04)', borderColor: 'rgb(var(--fg-rgb) / 0.1)', color: 'rgb(var(--fg-rgb) / 0.7)' }}>
+                {l} <span className="tabular-nums">{counts[k] ?? 0}</span>
+              </button>
+            )
+          })}
+          {filter && <button type="button" className="text-xs underline text-white/50" onClick={() => setFilter('')}>Show the month grid</button>}
+        </div>
+      )}
+      {!filter && <AttendanceLegend labels={labels} />}
       <ErrorBox message={err} />
       <LoadState loading={isLoading} error={error} onRetry={() => void refetch()} />
       {data && data.interns.length === 0 && (
         <div className="rounded-2xl p-8 text-center text-sm text-white/60" style={card}>No approved interns were engaged in {monthLabel(month)}{departmentId ? ' in this department' : ''}.</div>
       )}
-      {data && data.interns.length > 0 && (
+      {data && data.interns.length > 0 && filter && (
+        listRows.length === 0
+          ? <div className="rounded-2xl p-8 text-center text-sm text-white/60" style={card}>No days match “{FILTER_LABEL[filter]}” in {monthLabel(month)}.</div>
+          : (
+            <div className="rounded-2xl overflow-x-auto" style={card}>
+              <table className="w-full text-sm whitespace-nowrap">
+                <thead>
+                  <tr className="text-left text-[10px] uppercase tracking-wider text-white/40">
+                    {['Date', 'Day', 'Intern', 'Department', 'In', 'Out', 'Status', 'Note'].map((h) => <th key={h} className="px-3 py-3 font-bold">{h}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {listRows.map((r) => (
+                    <tr key={r.key} className="border-t border-white/[0.05] cursor-pointer hover:bg-white/[0.03]" title="Click to mark this day"
+                      onClick={(e) => { anchor.current = e.currentTarget.querySelector('[data-status]') as HTMLElement | null; setPick({ intern: r.intern, date: r.date }) }}>
+                      <td className="px-3 py-2.5 text-white/70 tabular-nums">{r.date}</td>
+                      <td className="px-3 py-2.5 text-white/70">{weekdayShort(r.date)}</td>
+                      <td className="px-3 py-2.5"><span className="font-bold text-white/85">{r.intern.fullName}</span> <span className="text-[11px] text-white/45">{r.intern.internCode}</span></td>
+                      <td className="px-3 py-2.5 text-white/70">{r.intern.department ?? '—'}</td>
+                      <td className="px-3 py-2.5 text-white/70 tabular-nums">{r.mark?.checkIn ?? '—'}</td>
+                      <td className="px-3 py-2.5 text-white/70 tabular-nums">{r.mark?.checkOut ?? '—'}</td>
+                      <td className="px-3 py-2.5 font-bold" data-status style={{ color: r.mark ? ATTENDANCE_TONE[r.mark.status] : r.statusKey === 'not_marked' ? 'var(--erp-warning)' : 'rgb(var(--fg-rgb) / 0.55)' }}>{statusText(r)}</td>
+                      <td className="px-3 py-2.5 text-white/60 max-w-[18rem] truncate">{r.mark?.note ?? (r.statusKey === 'not_marked' ? 'Working day, no check-in — the stipend pays it until it is marked absent' : '')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+      )}
+      {data && data.interns.length > 0 && !filter && (
         <div className="rounded-2xl overflow-x-auto" style={card}>
           <table className="text-xs border-separate border-spacing-0">
             <thead>
@@ -96,7 +183,7 @@ export function AttendanceTab() {
               </tr>
             </thead>
             <tbody>
-              {data.interns.map((i) => (
+              {shownInterns.map((i) => (
                 <tr key={i.id}>
                   <th scope="row" className="sticky left-0 z-[1] bg-s-surface text-left px-3 py-1.5 border-t border-white/[0.05] font-normal">
                     <span className="block font-bold text-white/90 break-words">{i.fullName}</span>
