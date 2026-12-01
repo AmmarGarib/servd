@@ -680,6 +680,13 @@ describe('an approved GRN whose bill was voided is booked again with the right t
     expect(code(await call('ceoA', 'POST', `/procurement/grns/${grn}/rebill`, { taxCents: 0, reason: 'The invoice carries no sales tax' }))).toBe('BILL_NOT_VOID')
     const vd = await call('ceoA', 'POST', `/procurement/bills/${billId}/void`, { reason: 'Wrong sales tax on the bill' })
     expect(vd.statusCode, vd.body).toBeLessThan(300)
+    // The waiting pay-back voucher now names the GRN that books the bill again (owner, 2026-12-01: "Bill … is void"
+    // was a dead end on the voucher) — and only inside its own company.
+    const { payBackBillOf } = await import('../src/modules/trustops/payBackItems.js')
+    const pb = await payBackBillOf(prisma, billId, T.A)
+    expect(pb?.status).toBe('void')
+    expect(pb?.rebill?.grnId).toBe(grn)
+    expect(await payBackBillOf(prisma, billId, T.B)).toBeNull()
     const ap2010 = await netDebit(T.A, '2010'); const tax = await netDebit(T.A, '1322')
     // Another company 404; a short reason refused; finance never raises the tax; the buyer may not.
     expect((await call('finB', 'POST', `/procurement/grns/${grn}/rebill`, { taxCents: 0, reason: 'The invoice carries no sales tax' })).statusCode).toBe(404)

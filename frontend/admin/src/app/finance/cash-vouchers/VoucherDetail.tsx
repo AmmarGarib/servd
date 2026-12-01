@@ -282,7 +282,7 @@ export function VoucherDetail({ id }: { id: string }) {
           </div>
         )}
         {v.canNameHolder && <NameHolder v={v} onDone={refresh} />}
-        {v.canPay && <PayPanel v={v} onDone={refresh} />}
+        {v.canPay && (v.reimbursesBillId && v.reimbursedBill?.status === 'void' ? <BillVoidPanel v={v} onDone={refresh} /> : <PayPanel v={v} onDone={refresh} />)}
 
         {/* After payment */}
         {/* Supporting documents travel with the voucher: listed and downloadable for everyone who can open it. */}
@@ -791,6 +791,71 @@ function PayPanel({ v, onDone }: { v: CashVoucher; onDone: () => void }) {
 }
 
 /** A legacy paid voucher with nobody named: finance names who holds the cash. */
+/**
+ * A pay-back voucher whose bill was voided can never be paid (owner, 2026-12-01: "Bill … is void" was a dead end).
+ * The way on is procurement's own "book the bill again" on the GRN: it cancels this voucher and raises a new one for
+ * the new total. Offered here so finance does not have to go and find the GRN.
+ */
+function BillVoidPanel({ v, onDone }: { v: CashVoucher; onDone: () => void }) {
+  const qc = useQueryClient()
+  const role = useAuthStore((s) => s.user?.role)
+  const bill = v.reimbursedBill!
+  const holder = v.holderName ?? v.payeeName ?? 'the buyer'
+  const items = bill.itemsCents ?? 0
+  const oldTax = bill.taxCents ?? 0
+  const [tax, setTax] = useState(0)
+  const [reason, setReason] = useState('')
+  const [fresh, setFresh] = useState<{ id: string; number: string } | null>(null)
+  const book = useMutation({
+    mutationFn: () => api.post<{ billNumber: string; payBackVoucher: { id: string; number: string } | null }>(
+      `/procurement/grns/${bill.rebill!.grnId}/rebill`, { taxCents: tax, reason: reason.trim() }, { tenantId: v.tenantId }),
+    onSuccess: (r) => {
+      toast.success(`Bill booked again as ${r.billNumber}${r.payBackVoucher ? ` — new voucher ${r.payBackVoucher.number} is ready to pay` : ''}.`)
+      setFresh(r.payBackVoucher)
+      void qc.invalidateQueries({ queryKey: [CV_ROOT] })
+      onDone()
+    },
+  })
+  const tooMuch = role !== 'admin' && tax > oldTax
+  return (
+    <div className="rounded-2xl p-5 space-y-3" style={{ background: 'var(--surface)', border: '1px solid rgb(var(--erp-primary-rgb) / 0.35)' }}>
+      <p className="text-sm font-black text-white/90">Bill {bill.billNumber} was voided — this voucher cannot be paid</p>
+      <p className="text-xs text-s-muted">
+        {holder} is paid back against the supplier&rsquo;s bill, and that bill is void. Book the bill again with the correct sales tax:
+        this voucher is cancelled and a new one is raised for the new total, ready to pay.
+      </p>
+      {fresh ? (
+        <Link href={`/finance/cash-vouchers/${fresh.id}`} className={primaryBtn}>Open the new voucher {fresh.number}</Link>
+      ) : !bill.rebill ? (
+        <p className="text-xs text-s-muted">This bill has no approved receipt (GRN) to book it from. Open the purchase order {bill.po?.reference ?? ''} in Procurement, or cancel this voucher.</p>
+      ) : (
+        <form noValidate className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (reason.trim().length < 10 || tooMuch || book.isPending) return; book.mutate() }}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <FieldLabel htmlFor="rb-tax">Sales tax on the invoice (PKR)</FieldLabel>
+              <div className="mt-1"><MoneyInput id="rb-tax" value={tax} onChange={setTax} className={fieldCls} ariaLabel="Sales tax on the invoice in rupees" /></div>
+              <p className="mt-1 text-xs text-s-muted">0 if the invoice carries none. The voided bill had PKR {formatPkr(oldTax)}.</p>
+            </div>
+            <div>
+              <FieldLabel htmlFor="rb-reason">Why the bill is booked again</FieldLabel>
+              <div className="mt-1"><input id="rb-reason" value={reason} onChange={(e) => setReason(e.target.value)} className={fieldCls} placeholder="e.g. The invoice carries no sales tax" /></div>
+              {reason && reason.trim().length < 10 && <p className="mt-1 text-xs text-s-red">At least 10 characters.</p>}
+            </div>
+          </div>
+          <div className="rounded-xl border border-s-border p-3 text-sm space-y-1" aria-live="polite">
+            <div className="flex justify-between gap-3"><span className="text-s-muted">Items ({bill.rebill.grnNumber})</span><span className="font-semibold text-white/85">PKR {formatPkr(items)}</span></div>
+            <div className="flex justify-between gap-3"><span className="text-s-muted">Sales tax</span><span className="font-semibold text-white/85">PKR {formatPkr(tax)}</span></div>
+            <div className="flex justify-between gap-3 border-t border-s-border pt-1"><span className="font-bold text-white/90">New amount to pay {holder}</span><span className="font-black text-white/90">PKR {formatPkr(items + tax)}</span></div>
+          </div>
+          {tooMuch && <p className="text-xs text-s-red">Only the CEO can book it with more sales tax than before.</p>}
+          {book.error && <ErrorBanner message={errorWords(book.error)} />}
+          <Button type="submit" disabled={book.isPending || reason.trim().length < 10 || tooMuch}>{book.isPending ? 'Booking…' : 'Book the bill again'}</Button>
+        </form>
+      )}
+    </div>
+  )
+}
+
 function NameHolder({ v, onDone }: { v: CashVoucher; onDone: () => void }) {
   const { data: staff = [] } = useStaffNames()
   const [who, setWho] = useState('')

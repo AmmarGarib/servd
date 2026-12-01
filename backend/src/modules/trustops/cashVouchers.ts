@@ -2451,7 +2451,7 @@ async function payBuyerBackSteps(req: FastifyRequest, v: VoucherRow, viewer: Vie
     await tx.$queryRaw`SELECT id FROM supplier_bills WHERE id = ${bill.id} FOR UPDATE`
     const fresh = await tx.supplierBill.findUniqueOrThrow({ where: { id: bill.id }, select: { status: true, totalCents: true, whtCents: true, paidCents: true, creditedCents: true } })
     const due = billDueCents(fresh)
-    if (fresh.status === 'void') throw new AppError('BILL_NOT_OPEN', `Bill ${bill.billNumber} is void`, 409)
+    if (fresh.status === 'void') throw new AppError('BILL_NOT_OPEN', `Bill ${bill.billNumber} was voided, so this voucher cannot be paid — book the bill again (on this voucher, or on its GRN in Procurement); that cancels this voucher and raises a new one for the new total`, 409)
     if (due !== v.amountCents) {
       throw new AppError('BILL_ALREADY_PAID', `Bill ${bill.billNumber} now owes ${due}, not the voucher's ${v.amountCents} — it was paid or credited meanwhile`, 409)
     }

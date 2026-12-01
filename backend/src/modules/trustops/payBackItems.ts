@@ -18,6 +18,9 @@ export interface PayBackBill {
   lines: PayBackItem[]
   /** The bill's own figures, so the voucher adds up: items + sales tax on the invoice − withholding = what is paid back. */
   itemsCents: number; taxCents: number; whtCents: number; totalCents: number
+  /** The bill is VOID and its approved GRN can book it again (owner, 2026-12-01: an unpaid pay-back voucher on a
+   *  voided bill was a dead end) — the voucher screen offers procurement's own `POST /procurement/grns/:id/rebill`. */
+  rebill: { grnId: string; grnNumber: string } | null
 }
 
 export async function payBackBillOf(db: Db, billId: string, tenantId: string): Promise<PayBackBill | null> {
@@ -36,7 +39,11 @@ export async function payBackBillOf(db: Db, billId: string, tenantId: string): P
     },
   })
   if (!bill) return null
+  const grn = bill.status === 'void'
+    ? await db.goodsReceipt.findFirst({ where: { tenantId, supplierBillId: bill.id, grnStatus: 'approved', grnNumber: { not: null } }, select: { id: true, grnNumber: true } })
+    : null
   return {
+    rebill: grn ? { grnId: grn.id, grnNumber: grn.grnNumber! } : null,
     id: bill.id, billNumber: bill.billNumber, status: bill.status, supplier: bill.supplier, po: bill.po,
     itemsCents: Number(bill.subtotalCents), taxCents: Number(bill.taxCents), whtCents: Number(bill.whtCents), totalCents: Number(bill.totalCents),
     lines: bill.lines.map((l) => {

@@ -2254,6 +2254,10 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   voided bill cancelled (`voidedBillId`), and on a cash PO with no advance a fresh pay-back for what the new bill owes.
   Goods, rates and approvals stand. Log `grn_rebilled`, audit `grn.rebilled`. Admin: "Book the bill again" on the GRN
   (`PoWorkflow.tsx GrnDetail`). Tests: `tests/poApprovalChain.test.ts`.
+  **The same step is on the voucher (owner, 2026-12-01: an unpaid pay-back whose bill was voided only said "Bill … is
+  void").** `payBackItems.ts payBackBillOf` returns `rebill {grnId, grnNumber}` for a void bill with an approved GRN; the
+  voucher page shows `BillVoidPanel` (sales tax + reason → the SAME `/procurement/grns/:id/rebill`) instead of the pay
+  card, then links to the new voucher. No second path.
 - **A paid PO advance pays its bill by itself (owner, 2026-11-20: "route those cash vouchers to supplier bills and update
   the status" → "Yes, do it").** `procurement/poAdvanceSettle.ts` (contract in its header). A bill of an old-advance PO
   whose voucher was PAID into the buyer's box is paid from THAT box through the manual step's own engine
