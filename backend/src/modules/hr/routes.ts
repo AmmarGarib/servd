@@ -3184,14 +3184,23 @@ export async function hrRoutes(fastify: FastifyInstance) {
     const { run, grant } = await payrollDecision(req, req.params.id, 'reopen')
     // Back to HR as a draft: it goes through finance again (the finance check is cleared).
     // The approval booked it: reopening reverses that entry (on its own date — a closed month refuses the reopen).
+    // A LOCKED run reopens too (owner, 2026-12-01: "it's locked, add reopen for locked") — the CEO only, and only
+    // while it is not paid: once wages left the bank the run is history (correct it in the next month's payroll).
+    const locked = run.status === 'locked'
+    if (locked && req.staffUser!.role !== 'admin') throw new AppError('LOCKED_REOPEN_CEO_ONLY', 'Only the CEO reopens a locked payroll', 403)
+    if (locked && run.paidAt) throw new AppError('RUN_PAID', 'This payroll is already paid — it cannot be reopened. Correct it in the next payroll.', 409)
+    // Its cost was split to other companies from the entry this reopen reverses: take the split back first.
+    const split = await prisma.costSplit.findFirst({ where: { payrollRunId: run.id, status: 'posted' }, select: { id: true } })
+    if (split) throw new AppError('RUN_COST_SPLIT', 'This payroll\'s cost is split to other companies — reverse the split first (Accounting → Inter-company → Cost splits), then reopen', 409)
     await prisma.$transaction(async (tx) => {
       const n = await tx.hrPayrollRun.updateMany({
-        where: { id: run.id, status: 'approved' },
-        data: { status: 'draft', approvedById: null, approvedAt: null, sentToFinanceById: null, sentToFinanceAt: null, financeCheckedById: null, financeCheckedAt: null, financeNote: null },
+        where: { id: run.id, status: run.status === 'locked' ? 'locked' : 'approved', paidAt: null },
+        data: { status: 'draft', approvedById: null, approvedAt: null, lockedAt: null, sentToFinanceById: null, sentToFinanceAt: null, financeCheckedById: null, financeCheckedAt: null, financeNote: null },
       })
-      if (n.count === 0) throw new AppError('NOT_APPROVED', 'Only an approved (not locked) payroll can be reopened', 409)
+      if (n.count === 0) throw new AppError('NOT_APPROVED', 'Only an approved or locked payroll that is not paid can be reopened', 409)
       await reversePayrollAccrual(tx, run.id, req.staffUser!.id, `Payroll ${run.period} reopened`)
     }, { timeout: 60_000 })
+    if (locked) await audit({ category: 'identity', action: 'hr.payroll.reopen_locked', entity: 'HrPayrollRun', entityId: run.id, userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: run.tenantId, after: { period: run.period } })
     await auditPayrollDecision(req, run, grant, 'reopen')
     return prisma.hrPayrollRun.findUnique({ where: { id: run.id } })
   })

@@ -3463,6 +3463,12 @@ finance's paid = Dr 2020 / Cr bank or cash (unchanged). Reopen of an approved ru
 (a closed month refuses the reopen); re-approval posts revision `hr.payroll.accrual:<runId>@n` — read the run's entry
 ONLY through `hr/ledger.ts liveRunAccrual` (payment, tagging, close check, payments register). Lock posts only for a
 run approved before this rule. Close check `payroll`: an approved or locked run with its live accrual passes.
+**A locked run reopens too — the CEO only, until it is paid (owner, 2026-12-01: "it's locked, add reopen for
+locked").** The SAME `POST /hr/payroll/runs/:id/reopen`: a `locked` run needs an `admin` login (403
+`LOCKED_REOPEN_CEO_ONLY`) and no `paidAt` (409 `RUN_PAID`); either status is refused while a posted cost split hangs on
+the run (409 `RUN_COST_SPLIT` — reverse the split first). Back to draft, lock and approvals cleared, the live accrual
+reversed; audit `hr.payroll.reopen_locked`. Admin: "Reopen to edit" on a locked, unpaid run (CEO). Tests:
+`tests/payrollFinanceReview.test.ts`.
 **Deductions by type (owner, 2026-10-30: "Make sub categories for deductions column, e.g: Late, Advances, loan,
 IPD, etc to select by HR").** Per-company types in HR settings `deductionTypes` (`logic.ts DEFAULT_DEDUCTION_TYPES`:
 Late coming, Advance, Loan, IPD (medical), Other; each `posting` `recovery` | `deduction`); `GET|POST /hr/deduction-types`,
