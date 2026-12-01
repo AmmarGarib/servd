@@ -257,6 +257,33 @@ describe('transfers between A and B', () => {
     expect(bal).toMatchObject({ aDueToB: 30_000, aDueFromB: 0, bDueFromA: 30_000, bDueToA: 0, mismatchCents: 0, netOwedByA: 30_000 })
   })
 
+  it('a settlement through an account moves no money: A takes the payable on, B drops it, the pair agrees (owner, 2026-12-01)', async () => {
+    const body = { kind: 'settlement', debtorTenantId: A, creditorTenantId: B, entryDate: daysAgo(1), memo: 'Wages A pays itself', method: 'account' }
+    // Names an account in each company; never cash or a bank; never a pair account; never more than is owed.
+    expect((await call(ceoAB, 'POST', '/transfers', { ...body, amountCents: 10_000, postNow: true })).json().error.code).toBe('ACCOUNT_REQUIRED')
+    expect((await call(ceoAB, 'POST', '/transfers', { ...body, amountCents: 10_000, debtorAccountCode: '1010', creditorAccountCode: '2020', postNow: true })).json().error.code).toBe('ACCOUNT_IS_MONEY')
+    expect((await call(ceoAB, 'POST', '/transfers', { ...body, amountCents: 10_000, debtorAccountCode: '2020', creditorAccountCode: '1450', postNow: true })).json().error.code).toBe('ACCOUNT_CONTROLLED')
+    expect((await call(ceoAB, 'POST', '/transfers', { ...body, amountCents: 30_001, debtorAccountCode: '2020', creditorAccountCode: '2020', postNow: true })).json().error.code).toBe('SETTLEMENT_OVER_BALANCE')
+    // Finance prepares: nothing posts until the CEO approves.
+    const fin = await call(finAB, 'POST', '/transfers', { ...body, amountCents: 10_000, debtorAccountCode: '2020', creditorAccountCode: '2020' })
+    expect(fin.statusCode, fin.body).toBe(201)
+    expect(fin.json().status).toBe('submitted')
+    const id = fin.json().id as string
+    expect(await entryOf(A, `ic.transfer:${id}`)).toBeNull()
+    const ok = await call(ceoAB, 'POST', `/transfers/${id}/approve`, {})
+    expect(ok.statusCode, ok.body).toBe(200)
+    const inA = await entryOf(A, `ic.transfer:${id}`)
+    const inB = await entryOf(B, `ic.transfer:${id}`)
+    const shape = (e: typeof inA) => e!.lines.map((l) => `${l.type} ${l.account.code} ${Number(l.amountCents)}`).sort()
+    expect(shape(inA)).toEqual(['credit 2020 10000', 'debit 2150 10000'])
+    expect(shape(inB)).toEqual(['credit 1450 10000', 'debit 2020 10000'])
+    expect(await pairBalances(prisma, A, B)).toMatchObject({ aDueToB: 20_000, bDueFromA: 20_000, mismatchCents: 0 })
+    // Reversed like any transfer: both books back.
+    const rev = await call(ceoAB, 'POST', `/transfers/${id}/reverse`, { reason: 'Test of the account settlement' })
+    expect(rev.statusCode, rev.body).toBe(200)
+    expect(await pairBalances(prisma, A, B)).toMatchObject({ aDueToB: 30_000, bDueFromA: 30_000, mismatchCents: 0 })
+  })
+
   it("B's closed month: 422 naming B, and nothing in A (submit and approve)", async () => {
     const lockDay = daysAgo(8)
     const lock = await prisma.periodLock.create({ data: { tenantId: B, lockedThrough: parsePktEndOfDay(lockDay), lockedBy: ceoAB.id } })

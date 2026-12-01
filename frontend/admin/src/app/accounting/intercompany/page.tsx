@@ -164,11 +164,13 @@ type Tab = (typeof TABS)[number]['key']
 
 const KIND_LABEL: Record<TransferKind, string> = { charge: 'Charge', settlement: 'Settlement', netting: 'Netting' }
 /** How a settlement is paid — the API's SETTLEMENT_METHODS (receipt methods without card). */
-const SETTLEMENT_METHODS = ['bank_transfer', 'bank_deposit', 'cheque', 'cash'] as const
+const SETTLEMENT_METHODS = ['bank_transfer', 'bank_deposit', 'cheque', 'cash', 'account'] as const
+/** 'account' = no money moved: what is owed is cleared against an account in each company (owner, 2026-12-01). */
+const methodLabel = (m: string) => (m === 'account' ? 'Through an account (no money moved)' : receiptMethodLabel(m))
 type SettlementMethod = (typeof SETTLEMENT_METHODS)[number]
 /** Which company names a bank: the payer for a transfer or cheque, the receiver for those and for a deposit. */
 const payerUsesBank = (m: SettlementMethod) => m === 'bank_transfer' || m === 'cheque'
-const payeeUsesBank = (m: SettlementMethod) => m !== 'cash'
+const payeeUsesBank = (m: SettlementMethod) => m !== 'cash' && m !== 'account'
 const STATUS_BADGE: Record<TransferStatus, { cls: string; label: string }> = {
   submitted: { cls: 's-badge-amber', label: 'Waiting for the CEO' },
   posted: { cls: 's-badge-green', label: 'Posted' },
@@ -591,7 +593,8 @@ function TransferRow({ t, onChanged, onError }: { t: Transfer; onChanged: (text:
           )}
           {t.kind === 'settlement' && (
             <p className="text-xs text-s-muted">
-              By {receiptMethodLabel(t.method).toLowerCase() || '—'}{t.debtorBankName ? ` from ${t.debtorBankName}` : ''}{t.creditorBankName ? ` into ${t.creditorBankName}` : ''}{t.bankReference ? ` · ref ${t.bankReference}` : ''}
+              {t.method === 'account' && <>No money moved · {t.debtorName}: account {t.debtorAccountCode} · {t.creditorName}: account {t.creditorAccountCode}{t.bankReference ? ` · ref ${t.bankReference}` : ''}</>}
+              {t.method !== 'account' && <>By {receiptMethodLabel(t.method).toLowerCase() || '—'}{t.debtorBankName ? ` from ${t.debtorBankName}` : ''}{t.creditorBankName ? ` into ${t.creditorBankName}` : ''}{t.bankReference ? ` · ref ${t.bankReference}` : ''}</>}
             </p>
           )}
         </div>
@@ -683,6 +686,8 @@ function TransferForm({ companies, prefill, onDone, onCancel, onError }: {
   const [debtorBank, setDebtorBank] = useState('')
   const [creditorBank, setCreditorBank] = useState('')
   const [bankRef, setBankRef] = useState('')
+  // A settlement through an account: the receiving company's account (the paying company's is `debtorCode`).
+  const [settleCode, setSettleCode] = useState('')
   const [postNow, setPostNow] = useState(false)
 
   // Both companies' banks (the caller belongs to both).
@@ -700,9 +705,10 @@ function TransferForm({ companies, prefill, onDone, onCancel, onError }: {
     mutationFn: () => api.post<Transfer & { referenceUsedBefore?: PaymentRefUse[] }>('/accounting/intercompany/transfers', {
       kind, debtorTenantId: debtor, creditorTenantId: creditor, amountCents: amount, entryDate, memo: memo.trim(),
       ...(kind === 'charge' && { debtorAccountCode: debtorCode.trim(), creditorAccountCode: creditorCode.trim() }),
+      ...(kind === 'settlement' && method === 'account' && { debtorAccountCode: debtorCode.trim(), creditorAccountCode: settleCode.trim() }),
       ...(kind === 'settlement' && {
         method, debtorBankAccountId: payerUsesBank(method) && debtorBank ? debtorBank : null,
-        creditorBankAccountId: payeeUsesBank(method) && creditorBank ? creditorBank : null, bankReference: bankRef.trim(),
+        creditorBankAccountId: payeeUsesBank(method) && creditorBank ? creditorBank : null, bankReference: bankRef.trim() || null,
       }),
       ...(postNow && { postNow: true }),
     }),
@@ -719,7 +725,7 @@ function TransferForm({ companies, prefill, onDone, onCancel, onError }: {
     : { debtor: 'First company', creditor: 'Second company' }
   const ready = debtor && creditor && debtor !== creditor && amount > 0 && memo.trim().length >= 3
     && (kind !== 'charge' || (debtorCode.trim() && creditorCode.trim()))
-    && (kind !== 'settlement' || bankRef.trim().length > 0)
+    && (kind !== 'settlement' || (method === 'account' ? !!(debtorCode.trim() && settleCode.trim()) : bankRef.trim().length > 0))
 
   return (
     <form className="s-card space-y-3 p-4" onSubmit={(e) => { e.preventDefault(); if (ready) save.mutate() }}>
@@ -775,11 +781,21 @@ function TransferForm({ companies, prefill, onDone, onCancel, onError }: {
           <>
             <Field label="Paid by">
               <Select id="ic-method" value={method} onChange={(e) => setMethod(e.target.value as SettlementMethod)} className="s-select">
-                {SETTLEMENT_METHODS.map((m) => <option key={m} value={m}>{receiptMethodLabel(m)}</option>)}
+                {SETTLEMENT_METHODS.map((m) => <option key={m} value={m}>{methodLabel(m)}</option>)}
               </Select>
             </Field>
-            <Field label="Payment reference # *">
-              <Input id="ic-ref" value={bankRef} onChange={(e) => setBankRef(e.target.value)} maxLength={100} required autoComplete="off"
+            {method === 'account' && (
+              <>
+                <Field label={<>{nameOf(debtor)}: account that takes it on</>}>
+                  <Input value={debtorCode} onChange={(e) => setDebtorCode(e.target.value)} inputMode="numeric" placeholder="e.g. 2020 Wages Payable" className={fieldCls} />
+                </Field>
+                <Field label={<>{nameOf(creditor)}: account it comes off</>}>
+                  <Input value={settleCode} onChange={(e) => setSettleCode(e.target.value)} inputMode="numeric" placeholder="e.g. 2020 Wages Payable" className={fieldCls} />
+                </Field>
+              </>
+            )}
+            <Field label={method === 'account' ? 'Reference (optional)' : 'Payment reference # *'}>
+              <Input id="ic-ref" value={bankRef} onChange={(e) => setBankRef(e.target.value)} maxLength={100} required={method !== 'account'} autoComplete="off"
                 placeholder={method === 'bank_deposit' ? 'Deposit slip no.' : method === 'cheque' ? 'Cheque no.' : method === 'cash' ? 'Cash receipt / voucher no.' : 'Transfer / IBFT reference'}
                 className={fieldCls} />
             </Field>
@@ -794,6 +810,12 @@ function TransferForm({ companies, prefill, onDone, onCancel, onError }: {
       </div>
       {kind === 'netting' && (
         <p className="text-xs text-s-muted">Netting cancels what each company owes the other, up to the smaller of the two amounts. No money moves.</p>
+      )}
+      {kind === 'settlement' && method === 'account' && (
+        <p className="text-xs text-s-muted">
+          No money moves. {nameOf(debtor)} stops owing {nameOf(creditor)} this amount and carries it on its own account instead (for example its Wages Payable);
+          {' '}{nameOf(creditor)} takes the same amount off its account. Both companies&apos; books are posted together. Type the account codes, not cash or a bank.
+        </p>
       )}
       {kind === 'settlement' && method === 'bank_deposit' && (
         <p className="text-xs text-s-muted">

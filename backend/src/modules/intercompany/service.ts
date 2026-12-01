@@ -47,6 +47,7 @@ import { serviceClient } from '../../lib/prisma.js'
 import { AppError } from '../../lib/errors.js'
 import { assertMoneyFits, toCents } from '../../lib/money.js'
 import { moneyAccountCode, assertPaymentReference, receiptText } from '../../lib/bankAccounts.js'
+import { moneyCodesOfCompany } from '../../lib/moneyAccounts.js'
 import { isMemberOfBoth } from '../../lib/companyPairs.js'
 import type { ApprovalGrant } from '../../lib/approvalRights.js'
 import { ACCT, postJournalEntry, reverseJournalEntry, withLateNote, type JournalLineInput } from '../accounting/journal.js'
@@ -69,7 +70,12 @@ export type TransferKind = (typeof TRANSFER_KINDS)[number]
 export const SYSTEM_SOURCES = ['fleet', 'cod', 'ho_recharge', 'asset_transfer', 'cost_split'] as const
 export type SystemSource = (typeof SYSTEM_SOURCES)[number]
 /** How a settlement was paid (receipt methods without card — lib/bankAccounts.ts RECEIPT_METHODS). */
-export const SETTLEMENT_METHODS = ['bank_transfer', 'bank_deposit', 'cheque', 'cash'] as const
+// 'account' (owner, 2026-12-01: Flipd taking over its share of Wages Payable instead of owing GS Foods): no money
+// moves — the debtor's Due to is cleared against an account of its own (Dr Due to / Cr debtorAccountCode) and the
+// creditor's Due from against an account of its own (Dr creditorAccountCode / Cr Due from). Never a money account
+// (use a money method), never a controlled one. Same balance limit, approval and reversal as every settlement.
+export const ACCOUNT_SETTLEMENT = 'account'
+export const SETTLEMENT_METHODS = ['bank_transfer', 'bank_deposit', 'cheque', 'cash', 'account'] as const
 export type SettlementMethod = (typeof SETTLEMENT_METHODS)[number]
 
 /** A settlement method as sent: the old 'bank' (before 2026-10-14) is a bank transfer. */
@@ -422,6 +428,19 @@ async function linesOf(tx: Tx, t: TransferRow, names: Map<string, string>, charg
       ],
     }
   }
+  if (t.kind === 'settlement' && t.method === ACCOUNT_SETTLEMENT) {
+    if (!t.debtorAccountCode || !t.creditorAccountCode) throw new AppError('ACCOUNT_INVALID', 'A settlement through an account names an account in each company', 422)
+    return {
+      debtor: [
+        { accountCode: pair.aDueTo, type: 'debit', amountCents: amount, memo: `Settled to ${cName} (no money moved): ${memo}`.slice(0, 250) },
+        { accountCode: t.debtorAccountCode, type: 'credit', amountCents: amount, memo: `${memo} (taken over from ${cName})`.slice(0, 250) },
+      ],
+      creditor: [
+        { accountCode: t.creditorAccountCode, type: 'debit', amountCents: amount, memo: `${memo} (taken over by ${dName})`.slice(0, 250) },
+        { accountCode: pair.bDueFrom, type: 'credit', amountCents: amount, memo: `Settled by ${dName} (no money moved): ${memo}`.slice(0, 250) },
+      ],
+    }
+  }
   if (t.kind === 'settlement') {
     const side = settlementSideMethods(t.method)
     const dMoney = await moneyAccountCode(tx, D, { method: side.debtor, bankAccountId: t.debtorBankAccountId })
@@ -466,7 +485,7 @@ async function postBothBooks(
   await assertOpenInBoth(tx, [t.tenantId, t.counterpartyTenantId], opts.entryDate)
   const lines = await linesOf(tx, t, names, opts.chargeLines)
   const what = t.kind === 'charge' ? 'charge' : t.kind === 'settlement' ? 'settlement' : 'netting'
-  const how = t.kind === 'settlement' ? ` (${receiptText(t.method, t.bankReference)})` : ''
+  const how = t.kind !== 'settlement' ? '' : t.method === ACCOUNT_SETTLEMENT ? ' (through accounts, no money moved)' : ` (${receiptText(t.method, t.bankReference)})`
   const description = `Inter-company ${what}: ${names.get(t.tenantId) ?? ''} → ${names.get(t.counterpartyTenantId) ?? ''}${how} — ${t.memo}`.slice(0, 480)
   const d = withLateNote(description, lines.debtor, opts.memoNote)
   const c = withLateNote(description, lines.creditor, opts.memoNote)
@@ -541,7 +560,24 @@ export async function createTransfer(actor: TransferActor, input: CreateTransfer
     conceptSplit = await assertConceptSplit(serviceClient, D, input.conceptSplit, input.amountCents)
   } else if (input.kind === 'settlement') {
     method = normalizeSettlementMethod(input.method)
-    if (!method) throw new AppError('METHOD_REQUIRED', 'Say how the settlement was paid: bank transfer, bank deposit, cheque or cash', 422)
+    if (!method) throw new AppError('METHOD_REQUIRED', 'Say how the settlement was paid: bank transfer, bank deposit, cheque, cash or through an account', 422)
+  }
+  if (input.kind === 'settlement' && method === ACCOUNT_SETTLEMENT) {
+    if (!input.debtorAccountCode || !input.creditorAccountCode) {
+      throw new AppError('ACCOUNT_REQUIRED', 'A settlement through an account names an account in each company — what the paying company takes on, and what the other company no longer carries', 422)
+    }
+    await assertPostableAccount(serviceClient, D, input.debtorAccountCode, names.get(D) ?? 'the paying company', 'credited')
+    await assertPostableAccount(serviceClient, C, input.creditorAccountCode, names.get(C) ?? 'the receiving company', 'debited')
+    for (const [t, code] of [[D, input.debtorAccountCode], [C, input.creditorAccountCode]] as const) {
+      if ((await moneyCodesOfCompany(serviceClient, t)).has(code)) {
+        throw new AppError('ACCOUNT_IS_MONEY', `Account ${code} is cash or a bank in ${names.get(t) ?? 'that company'} — money that moved is a bank transfer, deposit, cheque or cash settlement`, 422)
+      }
+    }
+    await assertHeadOfficeCounters(serviceClient, D, C, { [D]: input.debtorAccountCode, [C]: input.creditorAccountCode }, names)
+    debtorAccountCode = input.debtorAccountCode
+    creditorAccountCode = input.creditorAccountCode
+    bankReference = input.bankReference?.trim() || null
+  } else if (input.kind === 'settlement' && method) {
     // The payment reference # — every method, cash included (owner,
     // 2026-10-14). Checked here only: an approval never re-checks it.
     bankReference = assertPaymentReference(method, input.bankReference)

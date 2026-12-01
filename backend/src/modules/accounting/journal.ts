@@ -333,7 +333,7 @@ function assertControlledAccounts(input: PostJournalEntryInput, accounts: Map<st
       throw new AppError(
         'INTERCOMPANY_ACCOUNT_CONTROLLED',
         by === 'intercompany'
-          ? `Account ${code} '${acc.name}' is an inter-company account — only inter-company transfers post to it (Accounting → Inter-company).`
+          ? `Account ${code} '${acc.name}' is an inter-company account — only inter-company transfers post to it. To clear what is owed without money moving, use Accounting → Inter-company → New transfer → Settlement → Paid by "Through an account".`
           : `Account ${code} '${acc.name}' is a head-office account — only head-office postings use it.`,
         422,
       )

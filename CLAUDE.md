@@ -1885,6 +1885,14 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   source / receiver, RLS, merge repoint; migration `20261107140000_cost_splits`). **A payroll run whose office wages were moved 6032 → Wages Expense (`hr.payroll.wages_reclass:<runId>`,
   live) is split from Wages Expense, never 6032** (`costSplit.ts applyWagesMove`; owner, 2026-11-17: a split credited
   6032 after the move and left it negative). Tests: `tests/costSplit.test.ts`.
+- **Settle between companies through an account, no money moved (owner, 2026-12-01: a manual journal Dr 2150 Due to
+  GS Foods / Cr 2020 Wages Payable in Flipd was refused — "Fix it").** The pair accounts stay closed to manual journals;
+  the inter-company engine got settlement method `account` (`intercompany/service.ts ACCOUNT_SETTLEMENT`): debtor Dr
+  Due to / Cr `debtorAccountCode`, creditor Dr `creditorAccountCode` / Cr Due from — both books in one transaction, so
+  the pair always agrees. Each account must be active and uncontrolled (422 `ACCOUNT_CONTROLLED`), never cash or a bank
+  (422 `ACCOUNT_IS_MONEY`); both required (422 `ACCOUNT_REQUIRED`); reference optional; same balance limit
+  (`SETTLEMENT_OVER_BALANCE`), finance prepares → the CEO approves, reversal as any transfer. Admin: Inter-company → New
+  transfer → Settlement → Paid by "Through an account (no money moved)". Tests: `tests/intercompany.test.ts`.
 - **Journals between companies (owner, 2026-11-12: "When i pass journal in GS which is related to Flipd, it should also
   appear in FLIPD to book same entry as receiving voucher with same details (editable)"; "It should not require CEO's
   approval, CEO should get a notification instead"; answer: EXTEND — a draft in the other company, the inter-company
