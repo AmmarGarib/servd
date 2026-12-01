@@ -3500,6 +3500,8 @@ months still pay them, and someone serving notice into a later month stays on. A
 cancelled brings them back on Recalculate. `runBlocker` refuses to send / approve a not-yet-approved run still holding
 one ("recalculate"). `GET /hr/payroll/runs/:id` returns `leftForSettlement` (name, last working day, settlement status);
 the run page lists them. Their attendance is corrected through Enter days in bulk (former staff are listed).
+Each leaver there has "Raise full & final" (owner, 2026-12-01) → `/hr/s/final_settlement?new=1&employee=<id>&lwd=<date>`: the section page
+opens its New form with those values filled (frontend only; the existing F&F routes decide).
 Tests: `tests/payrollLeaversToFnf.test.ts`.
 **Absent without a punch, punch overtime, Attendance & Leaves (owner,
 2026-10-22: "Total days … should show days of the whole month, and days worked

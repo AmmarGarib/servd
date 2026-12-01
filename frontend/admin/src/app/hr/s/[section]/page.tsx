@@ -5,7 +5,7 @@
 
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../../../lib/api'
 import { useFormDraft } from '../../../../lib/formDraft'
@@ -27,6 +27,17 @@ export default function HrSectionPage() {
   const [status, setStatus] = useState('')
   const [stageFilter, setStageFilter] = useState('')
   const [creating, setCreating] = useState(false)
+  // A link may open the new form already filled (owner, 2026-12-01: "Give HR option to raise F&F for Basit" — the
+  // payroll run's leavers box links here): ?new=1&employee=<id>&lwd=<YYYY-MM-DD>. Read once; the address is cleaned.
+  const [prefill, setPrefill] = useState<Record<string, unknown> | null>(null)
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    if (q.get('new') !== '1') return
+    const emp = q.get('employee'), lwd = q.get('lwd')
+    setPrefill({ ...(emp && { employee: emp }), ...(lwd && /^\d{4}-\d{2}-\d{2}$/.test(lwd) && { lastWorkingDay: lwd }) })
+    setCreating(true)
+    window.history.replaceState(null, '', window.location.pathname)
+  }, [])
   const [openId, setOpenId] = useState<string | null>(null)
   const [csvErr, setCsvErr] = useState('')
   const [backfillMsg, setBackfillMsg] = useState('')
@@ -140,7 +151,7 @@ export default function HrSectionPage() {
       )}
 
       {creating && fmt && (
-        <NewRecord section={section} format={fmt} tenantId={data?.formatTenantId ?? null} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); void qc.invalidateQueries() }} />
+        <NewRecord section={section} format={fmt} tenantId={data?.formatTenantId ?? null} initial={prefill} onClose={() => { setCreating(false); setPrefill(null) }} onSaved={() => { setCreating(false); setPrefill(null); void qc.invalidateQueries() }} />
       )}
       {open && data && (
         <Modal title={open.label ?? info?.title ?? 'Record'} wide onClose={() => setOpenId(null)}>
@@ -175,7 +186,7 @@ function OpenRecord({ record, listFormat, listTenantId, readOnly, onChanged }: {
   )
 }
 
-function NewRecord({ section, format, tenantId, onClose, onSaved }: { section: string; format: HrFormat; tenantId: string | null; onClose: () => void; onSaved: () => void }) {
+function NewRecord({ section, format, tenantId, initial, onClose, onSaved }: { section: string; format: HrFormat; tenantId: string | null; initial?: Record<string, unknown> | null; onClose: () => void; onSaved: () => void }) {
   const { data: lookups } = useHrLookups()
   const { data: org } = useHrOrg()
   const [value, setValue] = useState<Record<string, unknown>>({})
@@ -188,6 +199,8 @@ function NewRecord({ section, format, tenantId, onClose, onSaved }: { section: s
   // A full & final can be calculated before it is saved (owner, 2026-10-21:
   // the form shows the days paid); saving then stamps the calculation, with
   // the overtime HR added, on the new record.
+  // Values a link asked for (the employee, the last working day) win over an older unsaved draft.
+  useEffect(() => { if (initial && Object.keys(initial).length) setValue((d) => ({ ...d, ...initial })) }, [initial])
   const fnf = section === 'final_settlement'
   const [calcInfo, setCalcInfo] = useState<Record<string, unknown> | null>(null)
   const calc = useMutation({

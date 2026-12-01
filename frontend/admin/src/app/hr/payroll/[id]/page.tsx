@@ -1,4 +1,5 @@
 'use client'
+import Link from 'next/link'
 // One payroll month. Inputs are editable while it is a draft; HR sends it to
 // finance, finance enters the income tax and passes it to the CEO or returns
 // it to HR (owner, 2026-10-30: "HR sends to finance, then CEO"); approval must
@@ -268,6 +269,10 @@ export default function PayrollRunPage() {
                   {' · '}
                   {l.settlementStatus === 'approved' ? 'full & final approved' : l.settlementStatus ? 'full & final in progress' : 'no full & final raised yet'}
                   {l.onThisRun ? ' · still on this payroll — Recalculate to take them off' : ''}
+                  {' · '}
+                  <Link className="font-bold text-primary-ink underline" href={l.settlementStatus ? '/hr/s/final_settlement' : `/hr/s/final_settlement?new=1&employee=${l.id}&lwd=${l.lastWorkingDay}`}>
+                    {l.settlementStatus ? 'Open full & final' : 'Raise full & final'}
+                  </Link>
                 </p>
               ))}
               <p className="text-xs text-white/50">Correct their attendance in HR → Attendance → Enter days in bulk before raising the full &amp; final.</p>
