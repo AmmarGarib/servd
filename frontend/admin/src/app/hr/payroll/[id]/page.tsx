@@ -59,6 +59,8 @@ interface Detail {
   }
   payslips: Slip[]
   deductionTypes?: DeductionType[]
+  /** Leavers whose last working day is in this month: paid through full & final, not here. */
+  leftForSettlement?: Array<{ id: string; fullName: string; employeeCode: string; lastWorkingDay: string; waiting: boolean; onThisRun: boolean; settlementStatus: string | null }>
 }
 
 /** The run's status in plain words. */
@@ -253,6 +255,21 @@ export default function PayrollRunPage() {
           {banner && (
             <div role="status" className="rounded-xl p-3 text-sm text-white/85 break-words" style={{ background: `color-mix(in srgb, ${banner.tone} 8%, transparent)`, border: `1px solid color-mix(in srgb, ${banner.tone} 30%, transparent)` }}>
               {banner.text}
+            </div>
+          )}
+          {(data?.leftForSettlement?.length ?? 0) > 0 && (
+            <div className="s-card mb-4 space-y-1 p-3 text-sm">
+              <p className="font-medium text-white">Paid through full &amp; final, not this payroll</p>
+              {data!.leftForSettlement!.map((l) => (
+                <p key={l.id} className="text-white/70">
+                  {l.employeeCode} {l.fullName} — last working day {l.lastWorkingDay}
+                  {l.waiting ? ' (resignation waiting for approval)' : ''}
+                  {' · '}
+                  {l.settlementStatus === 'approved' ? 'full & final approved' : l.settlementStatus ? 'full & final in progress' : 'no full & final raised yet'}
+                  {l.onThisRun ? ' · still on this payroll — Recalculate to take them off' : ''}
+                </p>
+              ))}
+              <p className="text-xs text-white/50">Correct their attendance in HR → Attendance → Enter days in bulk before raising the full &amp; final.</p>
             </div>
           )}
           {warnings.length > 0 && (

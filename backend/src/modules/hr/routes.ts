@@ -34,7 +34,7 @@ import {
 import {
   getSettings, saveSettings, getFormat, getAllFormats, defaultFormat, employeeLabels, employeeLabelsAcross,
   applyDueEffects, onFinalApproval, leaveBalancesFor, checkLeave, lockEmployeeLeave, loansFor, loanStatement, settlementLoansOf,
-  calculateRun, recalcPayslip, dashboard, dueList, letterContext, payableEmployees, managerUserIdOfEmployee, teamUnder, companyCeo, managerLabelOf,
+  calculateRun, recalcPayslip, dashboard, dueList, letterContext, payableEmployees, leaversForSettlement, managerUserIdOfEmployee, teamUnder, companyCeo, managerLabelOf,
   salaryForPeriod, availableOvertime, firstPayrollStart, runBlocker, settlementAttendance, STANDING_ATTENDANCE, ALL_RUN_STATUSES, type TeamMember,
   otSelection, settlementOtIds, setPayslipOvertime, addAllOvertime, setPayslipTax, taxOverrideOf, ATTENDANCE_DAY_TAKEN, workflowOf, isOutOfAreaHold,
   isWageChange, wageAtCeoStep, WAGE_SECTIONS, payslipLoanLines, PROFILE_UPDATE_NEVER,
@@ -2864,7 +2864,15 @@ export async function hrRoutes(fastify: FastifyInstance) {
     const c = run.paidAt ? (await classificationsOfReferences(prisma, [run.tenantId], [`hr.payroll.payment:${run.id}`])).get(`hr.payroll.payment:${run.id}`) : undefined
     // The run's company's deduction types, for HR's "Add deduction" picker (owner, 2026-10-30).
     const deductionTypes = (await getSettings(run.tenantId)).deductionTypes
-    return { run: { ...run, paymentClassification: c?.classification ?? null, paymentEntryId: c?.journalEntryId ?? null }, payslips: slips, deductionTypes }
+    // Leavers this month's payroll leaves to the full & final (owner, 2026-12-01) — names only, with whether a
+    // settlement is raised yet, so HR knows who to settle.
+    const leavers = await leaversForSettlement(run.tenantId, run.period)
+    const fnf = leavers.length
+      ? await prisma.hrRecord.findMany({ where: { tenantId: run.tenantId, section: 'final_settlement', employeeId: { in: leavers.map((l) => l.id) }, status: { in: ['draft', 'submitted', 'approved'] } }, select: { employeeId: true, status: true } })
+      : []
+    const fnfBy = new Map(fnf.map((r) => [r.employeeId, r.status]))
+    const leftForSettlement = leavers.map((l) => ({ ...l, lastWorkingDay: l.lastWorkingDay.toISOString().slice(0, 10), onThisRun: rows.some((r) => r.employeeId === l.id), settlementStatus: fnfBy.get(l.id) ?? null }))
+    return { run: { ...run, paymentClassification: c?.classification ?? null, paymentEntryId: c?.journalEntryId ?? null }, payslips: slips, deductionTypes, leftForSettlement }
   })
 
   // The payslip as a PDF (owner, 2026-11-01: A4 portrait, navy and light grey, net payable in a navy band — made by

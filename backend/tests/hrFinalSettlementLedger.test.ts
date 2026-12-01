@@ -447,10 +447,11 @@ describe('a full & final is booked, paid and never pays a month twice', () => {
     expect(rev).not.toBeNull()
     expect(amt(rev!.lines, '2020', 'debit')).toBe(amt(booked!.lines, '2020', 'credit'))
     expect(amt(rev!.lines, '6030', 'credit')).toBe(amt(booked!.lines, '6030', 'debit'))
-    // Cancelled, payroll pays them again.
+    // Cancelled, the leaver still stays off the monthly payroll: their last month is the full & final's, raised
+    // again (owner, 2026-12-01: a resigned person "should be reflecting in f&f section", not the payroll register).
     const run = (await call('hr', 'POST', '/payroll/runs', { period: '2026-10' })).json()
     const slips = await prisma.hrPayslip.findMany({ where: { runId: run.id }, select: { employeeId: true } })
-    expect(slips.map((s) => s.employeeId)).toContain(emps['Cash Cook'])
+    expect(slips.map((s) => s.employeeId)).not.toContain(emps['Cash Cook'])
     expect((await call('hr', 'DELETE', `/payroll/runs/${run.id}`)).statusCode).toBe(204)
   })
 

@@ -3481,6 +3481,16 @@ docked, an unpaid leave TYPE is. `logic.ts attendanceInputs` now returns `docked
 docked day that a `submitted` leave of the same company covers; prefill stores it on the payslip (`inputs.dockedDays`,
 informational — never priced) and `leaveWaitingWarnings` adds a payslip / run warning ("approve the leave, then
 Recalculate"). Admin: "Which days?" under Attendance deduction on the run page. Tests: `tests/payrollDockedDays.test.ts`.
+**A leaver's last month is the full & final's, never the monthly payroll's (owner, 2026-12-01: "Basit has resigned,
+but it's showing up in payroll register … it should be reflecting in f&f section").** `service.ts leaversForSettlement`
+(read by `payableEmployees`, so runs, the payroll report, the close check and head-office runs agree): an employee
+whose LAST WORKING DAY is in the period — status resigned | terminated with that day, or a resignation / termination
+still `submitted` whose record names it (the employee's own company only) — is not on that month's payroll; earlier
+months still pay them, and someone serving notice into a later month stays on. A waiting resignation rejected /
+cancelled brings them back on Recalculate. `runBlocker` refuses to send / approve a not-yet-approved run still holding
+one ("recalculate"). `GET /hr/payroll/runs/:id` returns `leftForSettlement` (name, last working day, settlement status);
+the run page lists them. Their attendance is corrected through Enter days in bulk (former staff are listed).
+Tests: `tests/payrollLeaversToFnf.test.ts`.
 **Absent without a punch, punch overtime, Attendance & Leaves (owner,
 2026-10-22: "Total days … should show days of the whole month, and days worked
 should show as per attendance … calculate accurate Overtime, again OT should

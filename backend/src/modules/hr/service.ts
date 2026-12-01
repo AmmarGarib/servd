@@ -1031,12 +1031,44 @@ export async function settledEmployeeIds(tenantId: string, period: string, emplo
   return out
 }
 
+/**
+ * Leavers a monthly payroll leaves to the full & final (owner, 2026-12-01: "Basit has resigned, but it's showing up
+ * in payroll register … it should be reflecting in f&f section"): someone whose LAST WORKING DAY falls in `period`
+ * or before it — a resignation / termination already approved (status resigned | terminated with that last working
+ * day), or one still waiting for approval whose record names it. Their last month is paid by the settlement, which
+ * pays from the first unpaid day. Someone serving notice into a later month stays on the payroll. A waiting
+ * resignation that is rejected or cancelled brings them back on the next Recalculate.
+ */
+export async function leaversForSettlement(tenantId: string, period: string, q: Db = prisma): Promise<Array<{ id: string; fullName: string; employeeCode: string; lastWorkingDay: Date; waiting: boolean }>> {
+  const from = periodStart(period)
+  const to = periodEnd(period)
+  const out = new Map<string, { id: string; fullName: string; employeeCode: string; lastWorkingDay: Date; waiting: boolean }>()
+  const gone = await q.hrEmployee.findMany({
+    where: { tenantId, status: { in: ['resigned', 'terminated'] }, lastWorkingDay: { gte: from, lte: to } },
+    select: { id: true, fullName: true, employeeCode: true, lastWorkingDay: true },
+  })
+  for (const e of gone) out.set(e.id, { id: e.id, fullName: e.fullName, employeeCode: e.employeeCode, lastWorkingDay: e.lastWorkingDay!, waiting: false })
+  const waiting = await q.hrRecord.findMany({
+    where: { tenantId, section: { in: ['resignation', 'termination'] }, status: 'submitted', endDate: { lte: to }, employee: { tenantId } },
+    select: { endDate: true, employee: { select: { id: true, fullName: true, employeeCode: true, status: true, lastWorkingDay: true } } },
+  })
+  for (const r of waiting) {
+    const e = r.employee
+    if (!e || !r.endDate || out.has(e.id) || e.status === 'separated') continue
+    if (e.lastWorkingDay && e.lastWorkingDay < from) continue // already out of this month
+    out.set(e.id, { id: e.id, fullName: e.fullName, employeeCode: e.employeeCode, lastWorkingDay: r.endDate, waiting: true })
+  }
+  return Array.from(out.values()).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode))
+}
+
 /** Who is paid for `period`: anyone employed for at least one day of it —
- *  except a leaver whose approved full & final settles that month. */
+ *  except a leaver whose approved full & final settles that month, and a
+ *  leaver whose last working day is in it (`leaversForSettlement`). */
 export async function payableEmployees(tenantId: string, period: string, q: Db = prisma) {
   const from = periodStart(period)
   const to = periodEnd(period)
   const settled = await settledEmployeeIds(tenantId, period, undefined, q)
+  for (const l of await leaversForSettlement(tenantId, period, q)) settled.add(l.id)
   const rows = await q.hrEmployee.findMany({
     where: {
       tenantId,
@@ -1192,7 +1224,7 @@ export async function refreshRunTotals(runId: string, s?: HrSettings, tx?: Tx) {
 
 /** Why a run can't be approved or locked yet, or null. */
 export async function runBlocker(runId: string): Promise<string | null> {
-  const run = await prisma.hrPayrollRun.findUniqueOrThrow({ where: { id: runId }, select: { tenantId: true, period: true } })
+  const run = await prisma.hrPayrollRun.findUniqueOrThrow({ where: { id: runId }, select: { tenantId: true, period: true, status: true } })
   const slips = await prisma.hrPayslip.findMany({ where: { runId }, select: { inputs: true, employeeId: true, netCents: true, lines: true, employee: { select: { fullName: true } } } })
   // A payslip that pays less than nothing — a negative salary, or deductions
   // above earnings — is never approved, locked or paid (audit PPL-07: one was,
@@ -1210,6 +1242,11 @@ export async function runBlocker(runId: string): Promise<string | null> {
   // Calculated before their full & final was approved: the settlement pays it.
   const settled = (await settledEmployeeIds(run.tenantId, run.period, slips.map((sl) => sl.employeeId))).size
   if (settled > 0) return `${settled} employee(s) on this payroll have been paid in a full & final settlement since it was calculated — recalculate it`
+  // Resigned / terminated since it was calculated: their last month is the full & final's (owner, 2026-12-01).
+  const onRun = new Set(slips.map((sl) => sl.employeeId))
+  // Only before the CEO's approval: a run already approved keeps who it paid.
+  const left = ['approved', 'locked', 'paid'].includes(run.status) ? [] : (await leaversForSettlement(run.tenantId, run.period)).filter((l) => onRun.has(l.id))
+  if (left.length > 0) return `${left.map((l) => l.fullName).join(', ')} ${left.length === 1 ? 'has' : 'have'} a last working day in this month and ${left.length === 1 ? 'is' : 'are'} paid through full & final — recalculate this payroll`
   return null
 }
 
