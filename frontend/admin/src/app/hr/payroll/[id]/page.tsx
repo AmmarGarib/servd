@@ -89,6 +89,37 @@ const attendanceBreakdown = (s: Slip): string => {
   ]
   return parts.filter(Boolean).join('\n') || 'No attendance deduction'
 }
+/** The days payroll docked and why, as read from the records (owner, 2026-12-01). */
+interface DockedDay { date: string; days: number; reason: 'absent' | 'half_day' | 'no_check_in' | 'unpaid_leave'; leaveWaiting?: boolean }
+const DOCK_REASON: Record<DockedDay['reason'], string> = { absent: 'Marked absent', half_day: 'Half day', no_check_in: 'No check-in', unpaid_leave: 'Unpaid leave' }
+const dayLabel = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`
+function DockedDays({ slip }: { slip: Slip }) {
+  const [open, setOpen] = useState(false)
+  const days = (slip.inputs['dockedDays'] as DockedDay[] | undefined) ?? []
+  if (!days.length) return null
+  const waiting = days.filter((d) => d.leaveWaiting).length
+  const groups = (Object.keys(DOCK_REASON) as Array<DockedDay['reason']>).map((r) => ({ r, list: days.filter((d) => d.reason === r) })).filter((g) => g.list.length)
+  return (
+    <div className="mt-1 whitespace-normal min-w-[11rem] max-w-[16rem]">
+      <button type="button" className="text-[11px] font-bold text-primary-ink underline decoration-dotted underline-offset-2 [@media(pointer:coarse)]:min-h-[44px]"
+        aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {open ? 'Hide days' : `Which days? (${days.length})`}{waiting > 0 && !open ? ` · ${waiting} on leave waiting` : ''}
+      </button>
+      {open && (
+        <ul className="mt-1 space-y-1 text-[11px] text-white/65">
+          {groups.map((g) => (
+            <li key={g.r}><span className="font-bold text-white/80">{DOCK_REASON[g.r]}:</span>{' '}
+              {g.list.map((d, i) => (
+                <span key={d.date}>{i ? ', ' : ''}<span style={d.leaveWaiting ? { color: 'var(--erp-warning)', fontWeight: 700 } : undefined}>{dayLabel(d.date)}{d.days !== 1 ? ` (${d.days})` : ''}{d.leaveWaiting ? '*' : ''}</span></span>
+              ))}
+            </li>
+          ))}
+          {waiting > 0 && <li style={{ color: 'var(--erp-warning)' }}>* A leave application covers this day but is not finally approved yet. Approve it, then press Recalculate.</li>}
+        </ul>
+      )}
+    </div>
+  )
+}
 const deductionBreakdown = (s: Slip) => s.breakup.otherDeductions
 /** Particulars a payslip prints as "—" because the HR record is blank (owner, 2026-10-31). */
 const missingParticulars = (s: Slip): string[] => {
@@ -296,7 +327,10 @@ export default function PayrollRunPage() {
                         : <td className="px-4 py-3 text-white/70 whitespace-nowrap">—</td>}
                       <td className="px-4 py-3 text-white/85 font-bold whitespace-nowrap">{rs(totalSalaryOf(s))}</td>
                       <td className="px-4 py-3 text-white/70 whitespace-nowrap">{basisOf(s) ? `${basisOf(s)!.paidDays} of ${basisOf(s)!.daysInMonth}` : '—'}</td>
-                      <td className="px-4 py-3 text-white/70 whitespace-nowrap" title={attendanceBreakdown(s)}>{attendanceDeductionOf(s) ? rs(attendanceDeductionOf(s)) : '—'}</td>
+                      <td className="px-4 py-3 text-white/70 whitespace-nowrap align-top" title={attendanceBreakdown(s)}>
+                        {attendanceDeductionOf(s) ? rs(attendanceDeductionOf(s)) : '—'}
+                        <DockedDays slip={s} />
+                      </td>
                       <td className="px-4 py-3 text-white/70 whitespace-nowrap">{otCell(s)}</td>
                       <td className="px-4 py-3 text-white/85 font-bold whitespace-nowrap">{rs(grossOf(s))}</td>
                       <td className="px-4 py-3 text-white/70 whitespace-nowrap">

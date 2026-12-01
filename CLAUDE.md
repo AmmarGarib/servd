@@ -3474,6 +3474,13 @@ Recalculate that no longer fits warns + `runBlocker` blocks) — `service.ts pay
 payslip's loan recoveries. A typed "Late" is HR's extra amount ("(added by HR)"), apart from the engine's lates.
 `deductionAdjustmentsCents` still works ("Other deductions"). Register / Deduction report exports list by type
 (`dedTypeLabel`). F&F untouched. Tests: `tests/payrollDeductionTypes.test.ts`.
+**The run shows WHICH days it docked and why (owner, 2026-12-01: "It's deducting salary on approved leaves").** The
+rule is unchanged — only a leave with status `approved` (the CEO's final step) covers a day; a paid leave is never
+docked, an unpaid leave TYPE is. `logic.ts attendanceInputs` now returns `docked` (date, days, reason absent | half_day
+| no_check_in | unpaid_leave); `service.ts attendanceWithin` returns it as `dockedDays`, marking `leaveWaiting` on a
+docked day that a `submitted` leave of the same company covers; prefill stores it on the payslip (`inputs.dockedDays`,
+informational — never priced) and `leaveWaitingWarnings` adds a payslip / run warning ("approve the leave, then
+Recalculate"). Admin: "Which days?" under Attendance deduction on the run page. Tests: `tests/payrollDockedDays.test.ts`.
 **Absent without a punch, punch overtime, Attendance & Leaves (owner,
 2026-10-22: "Total days … should show days of the whole month, and days worked
 should show as per attendance … calculate accurate Overtime, again OT should

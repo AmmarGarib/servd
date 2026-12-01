@@ -517,7 +517,13 @@ export interface LeaveSpan { startDate: Date; endDate: Date; quantity: number | 
  * Callers pass only entries that stand (not cancelled, rejected or draft) and
  * only approved leave.
  */
-export function attendanceInputs(from: Date, to: Date, attendance: AttendanceEntry[], leaves: LeaveSpan[], s: HrSettings, noPunchWorkingDays: Iterable<Date | number> = []): { absentDays: number; lateCount: number; unpaidLeaveDays: number } {
+/** One day payroll docks, and why (owner, 2026-12-01: "It's deducting salary on approved leaves" — the run now SHOWS
+ *  each docked day). `leaveWaiting` = a leave application covers the day but is not finally approved yet. */
+export interface DockedDay { date: string; days: number; reason: 'absent' | 'half_day' | 'no_check_in' | 'unpaid_leave'; leaveWaiting?: boolean }
+
+export function attendanceInputs(from: Date, to: Date, attendance: AttendanceEntry[], leaves: LeaveSpan[], s: HrSettings, noPunchWorkingDays: Iterable<Date | number> = []): { absentDays: number; lateCount: number; unpaidLeaveDays: number; docked: DockedDay[] } {
+  const docked: DockedDay[] = []
+  const ymdOf = (d: number) => new Date(d).toISOString().slice(0, 10)
   const lo = dayUTC(from)
   const hi = dayUTC(to)
   const covered = new Set<number>()
@@ -542,8 +548,8 @@ export function attendanceInputs(from: Date, to: Date, attendance: AttendanceEnt
   let lateCount = 0
   for (const [d, a] of latest) {
     if (covered.has(d)) continue
-    if (a.status === 'absent') absentDays += 1
-    else if (a.status === 'half_day') absentDays += 0.5
+    if (a.status === 'absent') { absentDays += 1; docked.push({ date: ymdOf(d), days: 1, reason: 'absent' }) }
+    else if (a.status === 'half_day') { absentDays += 0.5; docked.push({ date: ymdOf(d), days: 0.5, reason: 'half_day' }) }
     else if (a.status === 'late' && (a.lateMinutes ?? Infinity) > s.lateGraceMinutes) lateCount += 1
   }
   // Rule A (owner, 2026-10-22): a working day (attendanceDays.ts
@@ -554,11 +560,12 @@ export function attendanceInputs(from: Date, to: Date, attendance: AttendanceEnt
     const d = typeof w === 'number' ? w : dayUTC(w)
     if (d < lo || d > hi || seen.has(d)) continue
     seen.add(d)
-    if (!covered.has(d) && !latest.has(d)) absentDays += 1
+    if (!covered.has(d) && !latest.has(d)) { absentDays += 1; docked.push({ date: ymdOf(d), days: 1, reason: 'no_check_in' }) }
   }
   let unpaid = 0
-  for (const v of unpaidByDay.values()) unpaid += v
-  return { absentDays, lateCount, unpaidLeaveDays: days2(unpaid) }
+  for (const [d, v] of unpaidByDay) { unpaid += v; docked.push({ date: ymdOf(d), days: days2(v), reason: 'unpaid_leave' }) }
+  docked.sort((a, b) => a.date.localeCompare(b.date))
+  return { absentDays, lateCount, unpaidLeaveDays: days2(unpaid), docked }
 }
 
 // ─── Loans ──────────────────────────────────────────────────────────────────
@@ -614,6 +621,8 @@ export interface PayrollInputs {
   loanInstallmentsCents: number
   /** Deductions HR added by type (owner, 2026-10-30) — see DeductionItem. */
   deductionItems?: DeductionItem[]
+  /** The days behind absentDays / unpaidLeaveDays as read from the records (informational; never priced). */
+  dockedDays?: DockedDay[]
 }
 
 export const EMPTY_INPUTS: PayrollInputs = {

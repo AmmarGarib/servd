@@ -16,7 +16,7 @@ import {
 import {
   mergeSettings, type HrSettings, type PayrollInputs, EMPTY_INPUTS, deductionItemsOf, allocateRecoveries, type DeductionItem,
   computePayslip, overtimeCents, otMultiplierFor, hourlyRateCents, periodStart, periodEnd, periodOf, pktToday,
-  leaveYear, leaveBalance, leaveQuantity, leaveDaysWithin, leaveYearsBetween, carriedForwardDays, attendanceInputs,
+  leaveYear, leaveBalance, leaveQuantity, leaveDaysWithin, leaveYearsBetween, carriedForwardDays, attendanceInputs, type DockedDay,
   loanInstallmentCents, allocateLoanCents, isDueWithin, salaryInForce, EOBI_NOT_CALCULATED, settledFromPeriod, settlementParts,
   nextPeriod, settlementSalaryStart, settlementPayBasisOf, settlementDaysText, type SalaryChange,
 } from './logic.js'
@@ -916,8 +916,8 @@ export type PrefilledInputs = PayrollInputs & { loans: LoanLine[]; otRecordIds: 
  * attendance for pay: a payroll run (prefillInputs) and a full & final
  * (settlementAttendance) both come here, never a second copy.
  */
-export async function attendanceWithin(tenantId: string, employeeId: string, from: Date, to: Date, s: HrSettings): Promise<{ absentDays: number; lateCount: number; unpaidLeaveDays: number }> {
-  const none = { absentDays: 0, lateCount: 0, unpaidLeaveDays: 0 }
+export async function attendanceWithin(tenantId: string, employeeId: string, from: Date, to: Date, s: HrSettings): Promise<{ absentDays: number; lateCount: number; unpaidLeaveDays: number; dockedDays: DockedDay[] }> {
+  const none = { absentDays: 0, lateCount: 0, unpaidLeaveDays: 0, dockedDays: [] as DockedDay[] }
   if (Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()) > to.getTime()) return none
   // Whole calendar days, never instants (attendanceInputs counts by day): a
   // joining or last working day stored with a time must not drop that day's
@@ -926,7 +926,7 @@ export async function attendanceWithin(tenantId: string, employeeId: string, fro
   const dayTo = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate(), 23, 59, 59, 999))
   const { noPunchWorkingDays } = await import('./attendanceDays.js')
   const emp = await prisma.hrEmployee.findFirst({ where: { id: employeeId, tenantId }, select: { id: true, userId: true, locationId: true } })
-  const [attendance, leaves, unpaidTypes, working] = await Promise.all([
+  const [attendance, leaves, unpaidTypes, working, waiting] = await Promise.all([
     prisma.hrRecord.findMany({
       where: { tenantId, section: 'attendance', employeeId, status: STANDING_ATTENDANCE, startDate: { gte: dayFrom, lte: dayTo } },
       select: { startDate: true, category: true, quantity: true, createdAt: true },
@@ -935,15 +935,28 @@ export async function attendanceWithin(tenantId: string, employeeId: string, fro
     prisma.hrRecord.findMany({ where: { tenantId, section: 'leave_type', category: 'unpaid' }, select: { id: true } }),
     // Rule A (owner, 2026-10-22): working days with no punch are absent from the HR setting's date.
     emp ? noPunchWorkingDays(tenantId, [emp], dayFrom, dayTo, s) : Promise.resolve(new Map<string, number[]>()),
+    // Leave applied for but not finally approved: it never covers a day, but the run says so beside the docked day.
+    prisma.hrRecord.findMany({ where: { tenantId, section: 'leave', employeeId, status: 'submitted', startDate: { lte: dayTo }, endDate: { gte: dayFrom } }, select: { startDate: true, endDate: true } }),
   ])
   const unpaid = new Set(unpaidTypes.map((t) => t.id))
-  return attendanceInputs(
+  const r = attendanceInputs(
     from, to,
     attendance.filter((a) => a.startDate).map((a) => ({ date: a.startDate!, status: a.category, lateMinutes: a.quantity, createdAt: a.createdAt })),
     leaves.filter((l) => l.startDate && l.endDate).map((l) => ({ startDate: l.startDate!, endDate: l.endDate!, quantity: l.quantity, unpaid: !!l.refId && unpaid.has(l.refId) })),
     s,
     working.get(employeeId) ?? [],
   )
+  const isWaiting = (date: string) => waiting.some((l) => l.startDate && l.endDate && l.startDate.toISOString().slice(0, 10) <= date && l.endDate.toISOString().slice(0, 10) >= date)
+  const { docked, ...counts } = r
+  return { ...counts, dockedDays: docked.map((d) => (d.reason !== 'unpaid_leave' && isWaiting(d.date) ? { ...d, leaveWaiting: true } : d)) }
+}
+
+/** The payslip warning for docked days that a leave still waiting for approval covers (nothing is changed in pay). */
+export function leaveWaitingWarnings(inputs: { dockedDays?: DockedDay[] } | null | undefined, name?: string): string[] {
+  const days = (inputs?.dockedDays ?? []).filter((d) => d.leaveWaiting)
+  if (!days.length) return []
+  const list = days.map((d) => d.date.slice(8) + '/' + d.date.slice(5, 7)).join(', ')
+  return [`${name ? `${name}: ` : ''}${days.length} docked day(s) (${list}) are on leave that is still waiting for approval — approve the leave, then press "Recalculate from records"`]
 }
 
 /**
@@ -1145,7 +1158,7 @@ export async function calculateRun(tenantId: string, runId: string, actorId?: st
       // paying the run credits cash slips to the safe and bank / cheque slips
       // to the bank picked (finance gaps #9) — a later change on the master
       // must not move a month already calculated.
-      inputs: { ...inputs, salaryCents, payBasis: r.basis, paymentMethod: emp.paymentMethod ?? 'bank', warnings: [...r.warnings, ...itemWarnings, ...(staffing.get(emp.id) ?? [])] } as unknown as Prisma.InputJsonValue,
+      inputs: { ...inputs, salaryCents, payBasis: r.basis, paymentMethod: emp.paymentMethod ?? 'bank', warnings: [...r.warnings, ...itemWarnings, ...(staffing.get(emp.id) ?? []), ...leaveWaitingWarnings(inputs, emp.fullName)] } as unknown as Prisma.InputJsonValue,
       ...payslipData(r),
     })
   }
@@ -1257,7 +1270,7 @@ export async function recalcPayslip(payslipId: string, overrides: Partial<Payrol
     await claimDraft(tx, slip.runId, actorId)
     await tx.hrPayslip.update({
       where: { id: payslipId },
-      data: { inputs: { ...inputs, salaryCents, payBasis: r.basis, warnings: [...r.warnings, ...staffing] } as unknown as Prisma.InputJsonValue, ...payslipData(r) },
+      data: { inputs: { ...inputs, salaryCents, payBasis: r.basis, warnings: [...r.warnings, ...staffing, ...leaveWaitingWarnings(inputs, slip.employee.fullName)] } as unknown as Prisma.InputJsonValue, ...payslipData(r) },
     })
     await refreshRunTotals(slip.runId, undefined, tx)
   })
@@ -1293,7 +1306,7 @@ export async function setPayslipOvertime(payslipId: string, recordIds: string[],
     const r = computePayslip(withTax({ ...slip.employee, grossSalaryCents: salaryCents }, inputs), slip.run.period, inputs, s)
     const updated = await tx.hrPayslip.update({
       where: { id: payslipId },
-      data: { inputs: { ...inputs, salaryCents, payBasis: r.basis, warnings: [...r.warnings, ...staffing] } as unknown as Prisma.InputJsonValue, ...payslipData(r) },
+      data: { inputs: { ...inputs, salaryCents, payBasis: r.basis, warnings: [...r.warnings, ...staffing, ...leaveWaitingWarnings(inputs, slip.employee.fullName)] } as unknown as Prisma.InputJsonValue, ...payslipData(r) },
     })
     await refreshRunTotals(slip.runId, undefined, tx)
     return { payslip: updated, ...sel }
@@ -1322,7 +1335,7 @@ export async function setPayslipTax(payslipId: string, taxCents: number, actorId
     if (n.count === 0) throw new AppError('RUN_NOT_IN_FINANCE_REVIEW', 'This payroll has moved on — reload it', 409)
     const u = await tx.hrPayslip.update({
       where: { id: payslipId },
-      data: { inputs: { ...inputs, salaryCents, payBasis: r.basis, warnings: [...r.warnings, ...staffing] } as unknown as Prisma.InputJsonValue, ...payslipData(r) },
+      data: { inputs: { ...inputs, salaryCents, payBasis: r.basis, warnings: [...r.warnings, ...staffing, ...leaveWaitingWarnings(inputs, slip.employee.fullName)] } as unknown as Prisma.InputJsonValue, ...payslipData(r) },
     })
     await refreshRunTotals(slip.runId, undefined, tx)
     return u
