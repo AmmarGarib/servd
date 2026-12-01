@@ -312,6 +312,66 @@ describe('payroll already processed', () => {
   })
 })
 
+describe('sub-accounts follow the split (owner, 2026-12-01)', () => {
+  /** Signed (debit +) tagged balance per sub-account name on one account of one company. */
+  async function subBalances(tenantId: string, code: string): Promise<Map<string, number>> {
+    const rows = await prisma.journalLineSubAccount.findMany({
+      where: { tenantId, line: { account: { code } } },
+      select: { amountCents: true, subAccount: { select: { name: true } }, line: { select: { type: true } } },
+    })
+    const m = new Map<string, number>()
+    for (const r of rows) m.set(r.subAccount.name, (m.get(r.subAccount.name) ?? 0) + (r.line.type === 'debit' ? 1 : -1) * Number(r.amountCents))
+    return m
+  }
+
+  it('each tagged part goes to both companies in proportion; the reversal takes it back', async () => {
+    const acc = await prisma.account.findFirstOrThrow({ where: { tenantId: A, code: '6170' } })
+    await prisma.account.update({ where: { id: acc.id }, data: { subAccountsEnabled: true } })
+    const ali = await prisma.subAccount.create({ data: { tenantId: A, accountId: acc.id, name: `${PREFIX} Ali Raza` } })
+    const sara = await prisma.subAccount.create({ data: { tenantId: A, accountId: acc.id, name: `${PREFIX} Sara Khan` } })
+    const r0 = await postJournalEntry({
+      tenantId: A, sourceType: 'manual', sourceId: `${PREFIX}-sub${++seq}`, description: 'Wages by person', entryDate: at(daysAgo(3)), postedBy: ceo.id,
+      lines: [{ accountCode: '6170', type: 'debit', amountCents: 100_000 }, { accountCode: '1010', type: 'credit', amountCents: 100_000 }],
+    })
+    const line = await prisma.journalLine.findFirstOrThrow({ where: { journalEntryId: r0.entryId, type: 'debit' } })
+    await prisma.journalLineSubAccount.createMany({ data: [
+      { tenantId: A, journalLineId: line.id, subAccountId: ali.id, amountCents: 30_000 },
+      { tenantId: A, journalLineId: line.id, subAccountId: sara.id, amountCents: 50_000 },
+    ] }) // 20 000 stays untagged
+    const beforeB = await subBalances(B, '6170')
+    const r = await call(fin, 'POST', '/splits', { sourceEntryId: r0.entryId, mode: 'percent', shares: [{ tenantId: B, percent: 50 }], memo: 'Half the wages' })
+    expect(r.statusCode, r.body).toBe(201)
+    const a = await subBalances(A, '6170')
+    expect(a.get(`${PREFIX} Ali Raza`)).toBe(15_000)
+    expect(a.get(`${PREFIX} Sara Khan`)).toBe(25_000)
+    const b = await subBalances(B, '6170')
+    expect((b.get(`${PREFIX} Ali Raza`) ?? 0) - (beforeB.get(`${PREFIX} Ali Raza`) ?? 0)).toBe(15_000)
+    expect((b.get(`${PREFIX} Sara Khan`) ?? 0) - (beforeB.get(`${PREFIX} Sara Khan`) ?? 0)).toBe(25_000)
+    const accB = await prisma.account.findFirstOrThrow({ where: { tenantId: B, code: '6170' } })
+    expect(accB.subAccountsEnabled).toBe(true)
+    // The receiver's sub-accounts are its own rows, never the source's.
+    const subsB = await prisma.subAccount.findMany({ where: { tenantId: B, accountId: accB.id, name: { startsWith: PREFIX } } })
+    expect(subsB).toHaveLength(2)
+    expect(subsB.some((x) => x.id === ali.id || x.id === sara.id)).toBe(false)
+    // No tag of one company sits on another company's line.
+    const cross = await prisma.journalLineSubAccount.findMany({ where: { subAccount: { name: { startsWith: PREFIX } } }, select: { tenantId: true, subAccount: { select: { tenantId: true } }, line: { select: { journalEntry: { select: { tenantId: true } } } } } })
+    for (const c of cross) { expect(c.subAccount.tenantId).toBe(c.tenantId); expect(c.line.journalEntry.tenantId).toBe(c.tenantId) }
+
+    const rev = await call(fin, 'POST', `/splits/${r.json().id}/reverse`, { reason: 'Wrong share used here' })
+    expect(rev.statusCode, rev.body).toBe(200)
+    const a2 = await subBalances(A, '6170')
+    expect(a2.get(`${PREFIX} Ali Raza`)).toBe(30_000)
+    expect(a2.get(`${PREFIX} Sara Khan`)).toBe(50_000)
+    const b2 = await subBalances(B, '6170')
+    expect((b2.get(`${PREFIX} Ali Raza`) ?? 0) - (beforeB.get(`${PREFIX} Ali Raza`) ?? 0)).toBe(0)
+    // A second split reuses the receiver's sub-accounts (no duplicates).
+    const again = await call(fin, 'POST', '/splits', { sourceEntryId: r0.entryId, mode: 'amount', shares: [{ tenantId: B, amountCents: 10_000 }], memo: 'A tenth of it' })
+    expect(again.statusCode, again.body).toBe(201)
+    expect(await prisma.subAccount.count({ where: { tenantId: B, accountId: accB.id, name: { startsWith: PREFIX } } })).toBe(2)
+    expect((await subBalances(A, '6170')).get(`${PREFIX} Ali Raza`)).toBe(27_000)
+  })
+})
+
 describe('who and where', () => {
   it('a foreign entry is 404; a non-member of a target is 403; a manager 403; finance without accounting 403', async () => {
     const entryId = await expenseEntry()

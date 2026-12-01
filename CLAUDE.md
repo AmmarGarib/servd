@@ -1870,15 +1870,19 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   `IntercompanyTransfer` charge, source `cost_split`, sourceRef `cost_split:<splitId>:<X>`, through
   `postSystemTransferTx` with `chargeLines` (receiver Dr the same expense codes / Cr Due to; source Dr Due from / Cr each
   expense line under its brand); a code missing in the receiver's chart is created from the source's account (422
-  `ACCOUNT_TYPE_MISMATCH` if the code is not an expense there). Dated `entryDate` (default the source entry's date); a
+  `ACCOUNT_TYPE_MISMATCH` if the code is not an expense there). **Sub-accounts follow the split (owner, 2026-12-01: "Will this split
+  fall in sub accounts accordingly?" → "Build it"):** a source line tagged to sub-accounts (payroll: per employee) carries
+  its tags in the same proportion (`costSplit.ts carrySubAccountsTx`): the source's credit line is tagged to the SAME
+  sub-accounts (each drops by its part), the receiver's debit line to a sub-account of the same NAME on its own account
+  (found, else opened as `manual`; that account's sub-accounts are switched on); the untagged rest stays untagged; tags
+  only, never an amount or posting; the reversal mirrors them. Splits posted before are not re-tagged. Dated `entryDate` (default the source entry's date); a
   closed month in any company 422 `PERIOD_LOCKED`, reopened books CEO only. One POSTED split per entry (partial unique
   index, 409 `ALREADY_SPLIT`); reverse = every share's transfer reversed on the split's date in one transaction (409
   `NOT_POSTED`), then it may be split again; a share is never reversed from the transfers list (409
   `REVERSE_FROM_SOURCE`). Who: CEO or finance (the '/accounting' gate holds finance to `accounting`), member of the
   source and every receiver (403 `NOT_IN_BOTH_COMPANIES`). Audit `cost_split.post` / `.reverse` in every company; bell
   `cost_split.posted` / `.reversed` to each company's CEO(s). Tables `cost_splits` / `cost_split_shares` (tenantId =
-  source / receiver, RLS, merge repoint; migration `20261107140000_cost_splits`). Not built: sub-account tags on the
-  split lines. **A payroll run whose office wages were moved 6032 → Wages Expense (`hr.payroll.wages_reclass:<runId>`,
+  source / receiver, RLS, merge repoint; migration `20261107140000_cost_splits`). **A payroll run whose office wages were moved 6032 → Wages Expense (`hr.payroll.wages_reclass:<runId>`,
   live) is split from Wages Expense, never 6032** (`costSplit.ts applyWagesMove`; owner, 2026-11-17: a split credited
   6032 after the move and left it negative). Tests: `tests/costSplit.test.ts`.
 - **Journals between companies (owner, 2026-11-12: "When i pass journal in GS which is related to Flipd, it should also

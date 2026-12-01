@@ -46,7 +46,7 @@
 //            reopened books CEO only. The source may then be split again. A share's transfer is never reversed from
 //            the transfers list (409 REVERSE_FROM_SOURCE). Audit `cost_split.reverse`; bell `cost_split.reversed`.
 //
-// Not done: sub-account tags (a payroll wages line split is credited untagged — the source's per-employee sub-ledger
+// Sub-account tags follow the split since 2026-12-01 (carrySubAccountsTx). Before: (a payroll wages line split is credited untagged — the source's per-employee sub-ledger
 // shows the split under Unassigned); a source entry reversed AFTER its split leaves the split standing (reverse the
 // split too — the preview's `sourceLive` says so).
 
@@ -380,6 +380,7 @@ export async function createCostSplit(actor: TransferActor, input: CreateSplitIn
         },
       })
       splitId = row.id
+      const tagsOfLine = await sourceTagsTx(tx, lines)
       for (const share of amounts) {
         const X = share.tenantId
         const part = perLine.get(X)!
@@ -411,6 +412,7 @@ export async function createCostSplit(actor: TransferActor, input: CreateSplitIn
           debtorAccountCode: chargeLines[0]!.debtorAccountCode, creditorAccountCode: chargeLines[0]!.creditorAccountCode,
           chargeLines, memo: `Cost split of ${sourceLabel}${pct}: ${memo}`, preparedById: actor.id, period,
         })
+        await carrySubAccountsTx(tx, { sourceTenantId: S, receiverTenantId: X, lines, part, tagsOfLine, debtorEntryId: t.debtorEntryId, creditorEntryId: t.creditorEntryId, actorId: actor.id })
         await tx.costSplitShare.create({
           data: { splitId: row.id, tenantId: X, percentBp: share.percentBp, amountCents: share.amountCents, lines: shareLines, intercompanyTransferId: t.transferId },
         })
@@ -423,6 +425,99 @@ export async function createCostSplit(actor: TransferActor, input: CreateSplitIn
     throw err
   }
   return { splitId, sourceTenantId: S, tenantIds: ids, createdAccounts }
+}
+
+// ─── Sub-accounts follow the split (owner, 2026-12-01: "Will this split fall in sub accounts accordingly?") ─────────
+//
+// A source line tagged to sub-accounts (payroll: one per employee) carries those tags into the split in the SAME
+// proportion: the source's credit line is tagged to the same sub-accounts (so each one drops by its part), and the
+// receiver's debit line is tagged to a sub-account of the same NAME on its own account (found, else opened; the
+// account's sub-accounts are switched on). The untagged rest of a line stays untagged. Tags only — never an amount,
+// an account or a posting; a line that cannot be matched is left untagged. The reversal mirrors them
+// (lib/subAccounts.ts mirrorAllocationsTx).
+
+interface SourceTag { subAccountId: string; name: string; code: string | null; amountCents: number }
+interface TaggedLine { fullCents: number; tags: SourceTag[] }
+
+async function sourceTagsTx(tx: Tx, lines: readonly SplitLine[]): Promise<Map<string, TaggedLine>> {
+  const out = new Map<string, TaggedLine>()
+  if (lines.length === 0) return out
+  const rows = await tx.journalLine.findMany({
+    where: { id: { in: lines.map((l) => l.lineId) } },
+    select: { id: true, amountCents: true, subAccountAllocations: { select: { subAccountId: true, amountCents: true, subAccount: { select: { name: true, code: true } } }, orderBy: { subAccountId: 'asc' } } },
+  })
+  for (const r of rows) {
+    const tags = r.subAccountAllocations.map((a) => ({ subAccountId: a.subAccountId, name: a.subAccount.name, code: a.subAccount.code, amountCents: toCents(a.amountCents) })).filter((t) => t.amountCents > 0)
+    if (tags.length) out.set(r.id, { fullCents: toCents(r.amountCents), tags })
+  }
+  return out
+}
+
+const normName = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
+
+async function carrySubAccountsTx(tx: Tx, a: {
+  sourceTenantId: string; receiverTenantId: string; lines: readonly SplitLine[]; part: readonly number[]
+  tagsOfLine: Map<string, TaggedLine>; debtorEntryId: string; creditorEntryId: string; actorId: string
+}): Promise<void> {
+  if (a.tagsOfLine.size === 0) return
+  const posted = await tx.journalLine.findMany({
+    where: { journalEntryId: { in: [a.debtorEntryId, a.creditorEntryId] } },
+    select: { id: true, journalEntryId: true, type: true, amountCents: true, conceptId: true, accountId: true, account: { select: { code: true } } },
+    orderBy: { id: 'asc' },
+  })
+  const used = new Set<string>()
+  const take = (entryId: string, type: 'debit' | 'credit', code: string, cents: number, conceptId: string | null | undefined) => {
+    const hit = posted.find((p) => !used.has(p.id) && p.journalEntryId === entryId && p.type === type && p.account.code === code
+      && toCents(p.amountCents) === cents && (conceptId === undefined || (p.conceptId ?? null) === (conceptId ?? null)))
+    if (hit) used.add(hit.id)
+    return hit ?? null
+  }
+  const receiverSubs = new Map<string, Array<{ id: string; name: string; isActive: boolean }>>() // accountId → subs
+  for (let i = 0; i < a.lines.length; i++) {
+    const l = a.lines[i]!
+    const cents = a.part[i] ?? 0
+    const tagged = a.tagsOfLine.get(l.lineId)
+    if (cents <= 0 || !tagged) continue
+    const taggedTotal = tagged.tags.reduce((s, t) => s + t.amountCents, 0)
+    const rest = Math.max(0, tagged.fullCents - taggedTotal)
+    if (cents > taggedTotal + rest) continue
+    const shares = spread(cents, [...tagged.tags.map((t) => t.amountCents), rest])
+    const parts = tagged.tags.map((t, k) => ({ ...t, cents: shares[k]! })).filter((t) => t.cents > 0)
+    if (parts.length === 0) continue
+    // The source: its credit line drops each sub-account by its part.
+    const cr = take(a.creditorEntryId, 'credit', l.accountCode, cents, l.conceptId)
+    if (cr) {
+      await tx.journalLineSubAccount.createMany({
+        data: parts.map((t) => ({ tenantId: a.sourceTenantId, journalLineId: cr.id, subAccountId: t.subAccountId, amountCents: t.cents, createdById: a.actorId })),
+        skipDuplicates: true,
+      })
+    }
+    // The receiver: its debit line, on sub-accounts of the same names.
+    const dr = take(a.debtorEntryId, 'debit', l.accountCode, cents, undefined)
+    if (!dr) continue
+    let subs = receiverSubs.get(dr.accountId)
+    if (!subs) {
+      subs = await tx.subAccount.findMany({ where: { tenantId: a.receiverTenantId, accountId: dr.accountId }, select: { id: true, name: true, isActive: true } })
+      receiverSubs.set(dr.accountId, subs)
+      await tx.account.updateMany({ where: { id: dr.accountId, tenantId: a.receiverTenantId, subAccountsEnabled: false }, data: { subAccountsEnabled: true } })
+    }
+    const data: Array<{ tenantId: string; journalLineId: string; subAccountId: string; amountCents: number; createdById: string }> = []
+    for (const t of parts) {
+      let sub = subs.find((x) => normName(x.name) === normName(t.name))
+      if (!sub) {
+        const made = await tx.subAccount.create({ data: { tenantId: a.receiverTenantId, accountId: dr.accountId, name: t.name.trim(), code: t.code, kind: 'manual', createdById: a.actorId }, select: { id: true, name: true, isActive: true } })
+        subs.push(made)
+        sub = made
+      } else if (!sub.isActive) {
+        await tx.subAccount.update({ where: { id: sub.id }, data: { isActive: true } })
+        sub.isActive = true
+      }
+      const prev = data.find((x) => x.subAccountId === sub!.id)
+      if (prev) prev.amountCents += t.cents
+      else data.push({ tenantId: a.receiverTenantId, journalLineId: dr.id, subAccountId: sub.id, amountCents: t.cents, createdById: a.actorId })
+    }
+    await tx.journalLineSubAccount.createMany({ data, skipDuplicates: true })
+  }
 }
 
 // ─── Reverse ─────────────────────────────────────────────────────────────────
