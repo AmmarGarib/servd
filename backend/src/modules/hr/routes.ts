@@ -64,6 +64,8 @@ import { loginsToDeactivate, deactivateLeftLogins } from './separations.js'
 import { accountStateOf } from '../auth/accountStatus.js'
 import { TRANSFERRED_STATUS } from './transfer.js'
 import { requireModule } from '../notifications/requireModule.js'
+import { queueStaffNotify, notifyStaffMany } from '../../lib/staffNotify.js'
+import { ceosOf } from '../../lib/staffNotifyRecipients.js'
 import { effectiveModulesForUser } from '../../lib/moduleAccess.js'
 import { assertHoMayPropose, isHeadOfficeTenant, isReachOnly, viaHeadOfficeForSubmit } from '../../lib/headOffice.js'
 import {
@@ -3181,13 +3183,20 @@ export async function hrRoutes(fastify: FastifyInstance) {
   })
 
   fastify.post<{ Params: { id: string } }>('/payroll/runs/:id/reopen', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
-    const { run, grant } = await payrollDecision(req, req.params.id, 'reopen')
+    // Finance reopens a LOCKED run too (owner, 2026-12-01: "Give this option to Finance … then it will go for approval
+    // to CEO"): role finance holding 'accounting', a member of the run's company (else 404). It is not an approval —
+    // the reopened draft goes HR → finance → the CEO's approval again, and the CEO is told on the bell.
+    const su0 = req.staffUser!
+    const peek = su0.role === 'finance' ? await prisma.hrPayrollRun.findUnique({ where: { id: req.params.id } }) : null
+    const financeReopen = !!peek && peek.status === 'locked' && su0.memberTenantIds.includes(peek.tenantId)
+    if (financeReopen) await requireModule('accounting')(req)
+    const { run, grant } = financeReopen ? { run: peek!, grant: null } : await payrollDecision(req, req.params.id, 'reopen')
     // Back to HR as a draft: it goes through finance again (the finance check is cleared).
     // The approval booked it: reopening reverses that entry (on its own date — a closed month refuses the reopen).
     // A LOCKED run reopens too (owner, 2026-12-01: "it's locked, add reopen for locked") — the CEO only, and only
     // while it is not paid: once wages left the bank the run is history (correct it in the next month's payroll).
     const locked = run.status === 'locked'
-    if (locked && req.staffUser!.role !== 'admin') throw new AppError('LOCKED_REOPEN_CEO_ONLY', 'Only the CEO reopens a locked payroll', 403)
+    if (locked && req.staffUser!.role !== 'admin' && !financeReopen) throw new AppError('LOCKED_REOPEN_CEO_ONLY', 'Only the CEO reopens a locked payroll', 403)
     if (locked && run.paidAt) throw new AppError('RUN_PAID', 'This payroll is already paid — it cannot be reopened. Correct it in the next payroll.', 409)
     // Its cost was split to other companies from the entry this reopen reverses: take the split back first.
     const split = await prisma.costSplit.findFirst({ where: { payrollRunId: run.id, status: 'posted' }, select: { id: true } })
@@ -3200,8 +3209,21 @@ export async function hrRoutes(fastify: FastifyInstance) {
       if (n.count === 0) throw new AppError('NOT_APPROVED', 'Only an approved or locked payroll that is not paid can be reopened', 409)
       await reversePayrollAccrual(tx, run.id, req.staffUser!.id, `Payroll ${run.period} reopened`)
     }, { timeout: 60_000 })
-    if (locked) await audit({ category: 'identity', action: 'hr.payroll.reopen_locked', entity: 'HrPayrollRun', entityId: run.id, userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: run.tenantId, after: { period: run.period } })
-    await auditPayrollDecision(req, run, grant, 'reopen')
+    if (locked) await audit({ category: 'identity', action: 'hr.payroll.reopen_locked', entity: 'HrPayrollRun', entityId: run.id, userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: run.tenantId, after: { period: run.period }, metadata: { actorRole: req.staffUser!.role } })
+    if (grant) await auditPayrollDecision(req, run, grant, 'reopen')
+    if (financeReopen) {
+      const by = req.staffUser!
+      queueStaffNotify(async () => {
+        const ceos = await ceosOf(run.tenantId)
+        await notifyStaffMany(ceos.map((userId) => ({
+          userId, tenantId: run.tenantId, kind: 'payroll.reopened' as const, severity: 'warning' as const,
+          title: `Locked payroll ${run.period} reopened by finance`,
+          body: `${by.email} reopened it to edit. Its wages entry is reversed; it comes back to you for approval once HR and finance have passed it.`,
+          link: `/hr/payroll/${run.id}`, entityType: 'HrPayrollRun', entityId: run.id, actorId: by.id,
+          dedupeKey: `payroll.reopened:${run.id}:${Date.now()}`,
+        })))
+      })
+    }
     return prisma.hrPayrollRun.findUnique({ where: { id: run.id } })
   })
 

@@ -203,8 +203,8 @@ export default function PayrollRunPage() {
       what === 'send-to-finance' ? { title: `Send payroll for ${run.period} to finance?`, body: `${facts} Finance checks it and enters the income tax. You cannot edit it while finance has it; finance can send it back to you.`, confirmLabel: 'Send to finance' }
       : what === 'pull-back' ? { title: `Pull payroll for ${run.period} back from the CEO?`, body: `${facts} It leaves the CEO's approvals and comes back to finance's review, so you can change the tax or return it to HR. Pass it to the CEO again when it is ready.`, confirmLabel: 'Pull back' }
       : what === 'finance-pass' ? { title: `Pass payroll for ${run.period} to the CEO?`, body: `${facts} Check the income tax on each payslip first. The CEO then approves it.`, confirmLabel: 'Pass to CEO' }
-      : what === 'reopen' ? { title: `Reopen the locked payroll for ${run.period}?`, body: `${facts} It goes back to HR as a draft and its wages entry in the books is reversed. HR edits it and sends it to finance; finance passes it and it comes back to you to approve and lock again.`, confirmLabel: 'Reopen to edit', danger: true }
-      : what === 'lock' ? { title: `Lock payroll for ${run.period}?`, body: `${facts} After the lock only the CEO can reopen it, and only until it is paid.`, confirmLabel: 'Lock payroll', danger: true }
+      : what === 'reopen' ? { title: `Reopen the locked payroll for ${run.period}?`, body: `${facts} It goes back to HR as a draft and its wages entry in the books is reversed. HR edits it and sends it to finance; finance passes it and the CEO approves and locks it again.`, confirmLabel: 'Reopen to edit', danger: true }
+      : what === 'lock' ? { title: `Lock payroll for ${run.period}?`, body: `${facts} After the lock only the CEO or finance can reopen it, and only until it is paid.`, confirmLabel: 'Lock payroll', danger: true }
       : what === 'approve' ? { title: `Approve payroll for ${run.period}?`, body: `${facts} Approving books it: Dr wages expense / Cr 2020 Wages payable (income tax to 2042 Salary tax payable). Reopening before the lock reverses that entry.`, confirmLabel: 'Approve' }
       : { title: `Delete the draft payroll for ${run.period}?`, body: `${facts} The calculation is discarded; you can calculate the month again.`, confirmLabel: 'Delete draft', danger: true })
     if (ok) act.mutate(what)
@@ -306,7 +306,7 @@ export default function PayrollRunPage() {
               <button className={btnGhost} disabled={act.isPending} onClick={() => act.mutate('reopen')}>Reopen</button>
               <button className={btn} disabled={act.isPending} onClick={() => void ask('lock')}>Lock</button>
             </>}
-            {run.status === 'locked' && !run.paidAt && role === 'admin' && (
+            {run.status === 'locked' && !run.paidAt && (role === 'admin' || (role === 'finance' && isFinanceReviewer)) && (
               <button className={btnGhost} disabled={act.isPending} onClick={() => void ask('reopen')}>Reopen to edit</button>
             )}
             {run.status === 'locked' && !run.paidAt && isPayrollPayer && (

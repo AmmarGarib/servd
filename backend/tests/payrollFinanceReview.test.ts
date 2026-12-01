@@ -252,9 +252,10 @@ describe('payroll: HR → finance → CEO', () => {
     expect(lock.json().status).toBe('locked')
     expect(await prisma.journalEntry.count({ where: { tenantId: tenantOfRun, reference: { startsWith: `hr.payroll.accrual:${runA}` } } })).toBe(2)
     // A LOCKED run reopens too (owner, 2026-12-01) — the CEO only, never once paid.
-    expect((await call('fin', 'POST', `/hr/payroll/runs/${runA}/reopen`)).statusCode).toBe(403)
     expect((await call('hr', 'POST', `/hr/payroll/runs/${runA}/reopen`)).statusCode).toBe(403)
-    const re2 = await call('ceo', 'POST', `/hr/payroll/runs/${runA}/reopen`)
+    // Finance reopens a locked run too (owner, 2026-12-01); another company's finance sees nothing.
+    expect((await call('finB', 'POST', `/hr/payroll/runs/${runA}/reopen`)).statusCode).toBe(404)
+    const re2 = await call('fin', 'POST', `/hr/payroll/runs/${runA}/reopen`)
     expect(re2.statusCode, re2.body).toBe(200)
     expect(re2.json().status).toBe('draft')
     expect(re2.json().lockedAt).toBeNull()
@@ -270,6 +271,7 @@ describe('payroll: HR → finance → CEO', () => {
     expect((await call('ceo', 'POST', `/hr/payroll/runs/${runA}/lock`)).statusCode).toBe(200)
     await prisma.hrPayrollRun.update({ where: { id: runA }, data: { paidAt: new Date() } })
     expect(code(await call('ceo', 'POST', `/hr/payroll/runs/${runA}/reopen`))).toBe('RUN_PAID')
+    expect(code(await call('fin', 'POST', `/hr/payroll/runs/${runA}/reopen`))).toBe('RUN_PAID')
     await prisma.hrPayrollRun.update({ where: { id: runA }, data: { paidAt: null } })
   })
 
