@@ -31,7 +31,7 @@ import { prisma } from '../../lib/prisma.js'
 import { AppError, NotFoundError } from '../../lib/errors.js'
 import { sumCents, toCents } from '../../lib/money.js'
 import { fmtPktDate } from './dates.js'
-import { particularsOf } from './particulars.js'
+import { particularsOf, monthNamed } from './particulars.js'
 
 /** Lines in one statement at most — beyond it the caller narrows the dates. */
 export const STATEMENT_MAX_LINES = 20_000
@@ -254,7 +254,7 @@ export async function accountStatement(tenantIds: string[], accountId: string, f
       description: l.journalEntry.description,
       particulars: l.journalEntry.description,
       reference: l.journalEntry.reference,
-      memo: l.memo,
+      memo: l.memo ? monthNamed(l.memo) : l.memo,
       debitCents: l.type === 'debit' ? amt : 0,
       creditCents: l.type === 'credit' ? amt : 0,
       balanceCents: bal,

@@ -85,6 +85,18 @@ export function AccountPicker({ value, onPick, valueKey = 'id', selected }: {
 
 /** Ledger descriptions of system reversals carry the original's internal source key
  *  ("Reversal of manual:<uuid>: …"); show people "Reversal of the original entry: …". */
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** "Payroll 2026-11" → "Payroll November 2026" (owner, 2026-12-01) — the same rule as the server's `monthNamed`. */
+export function monthNamed(d: string | null | undefined): string {
+  return (d ?? '').replace(/\b(payroll(?: accrual)?|stipends?) (\d{4})-(0[1-9]|1[0-2])\b(?!-)/gi, (_m, w: string, y: string, mo: string) => `${w} ${MONTH_NAMES[Number(mo) - 1]} ${y}`)
+}
+
+/** "2026-11-30" → "30 November 2026". */
+export function longDate(ymd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd)
+  return m ? `${Number(m[3])} ${MONTH_NAMES[Number(m[2]) - 1]} ${m[1]}` : ymd
+}
+
 export function readableDescription(d: string | null | undefined): string {
-  return (d ?? '').replace(/([a-z_]+(?:\.[a-z_]+)*):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(@\d+)?/gi, 'the original entry')
+  return monthNamed(d).replace(/([a-z_]+(?:\.[a-z_]+)*):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(@\d+)?/gi, 'the original entry')
 }

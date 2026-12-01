@@ -7,6 +7,7 @@
 //   /hr/approvals  requests waiting on THEM, as a reporting manager
 // Neither can read anyone else's salary.
 
+import { monthNamed } from '../accounting/particulars.js'
 import { networkKey, onOfficeNetwork } from '../../lib/officeNetwork.js'
 import { salaryBreakup, unifyAllowanceNames } from './payslipBreakup.js'
 import { payslipsPdf, type PayslipPdfInput } from './payslipPdf.js'
@@ -3207,7 +3208,7 @@ export async function hrRoutes(fastify: FastifyInstance) {
         data: { status: 'draft', approvedById: null, approvedAt: null, lockedAt: null, sentToFinanceById: null, sentToFinanceAt: null, financeCheckedById: null, financeCheckedAt: null, financeNote: null },
       })
       if (n.count === 0) throw new AppError('NOT_APPROVED', 'Only an approved or locked payroll that is not paid can be reopened', 409)
-      await reversePayrollAccrual(tx, run.id, req.staffUser!.id, `Payroll ${run.period} reopened`)
+      await reversePayrollAccrual(tx, run.id, req.staffUser!.id, `Payroll ${monthNamed(run.period)} reopened`)
     }, { timeout: 60_000 })
     if (locked) await audit({ category: 'identity', action: 'hr.payroll.reopen_locked', entity: 'HrPayrollRun', entityId: run.id, userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: run.tenantId, after: { period: run.period }, metadata: { actorRole: req.staffUser!.role } })
     if (grant) await auditPayrollDecision(req, run, grant, 'reopen')

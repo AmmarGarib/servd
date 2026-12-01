@@ -22,9 +22,9 @@ export function MyPoTasksCard({ title = 'Your purchase orders' }: { title?: stri
   })
   if (!data) return null
   const rows = [
-    ...data.toBuy.map((po) => ({ key: `b:${po.id}`, label: 'To buy', ref: po.reference ?? po.id.slice(-8).toUpperCase(), who: po.supplier?.name ?? '—', total: po.totalCents })),
-    ...data.toConfirm.map((po) => ({ key: `c:${po.id}`, label: 'Confirm what arrived', ref: po.reference ?? po.id.slice(-8).toUpperCase(), who: `${po.supplier?.name ?? '—'}${po.mine === false && po.raisedByName ? ` · raised by ${po.raisedByName}` : ''}`, total: po.totalCents })),
-    ...data.toFix.map((g) => ({ key: `f:${g.id}`, label: 'Fix the invoice', ref: g.po.reference ?? g.grnNumber, who: g.po.supplier?.name ?? '—', total: g.po.totalCents })),
+    ...data.toBuy.map((po) => ({ key: `b:${po.id}`, label: 'To buy', at: po.createdAt, ref: po.reference ?? po.id.slice(-8).toUpperCase(), who: po.supplier?.name ?? '—', total: po.totalCents })),
+    ...data.toConfirm.map((po) => ({ key: `c:${po.id}`, label: 'Confirm what arrived', at: po.createdAt, ref: po.reference ?? po.id.slice(-8).toUpperCase(), who: `${po.supplier?.name ?? '—'}${po.mine === false && po.raisedByName ? ` · raised by ${po.raisedByName}` : ''}`, total: po.totalCents })),
+    ...data.toFix.map((g) => ({ key: `f:${g.id}`, label: 'Fix the invoice', at: g.invoiceDate, ref: g.po.reference ?? g.grnNumber, who: g.po.supplier?.name ?? '—', total: g.po.totalCents })),
   ]
   if (rows.length === 0) return null
   return (
@@ -40,7 +40,7 @@ export function MyPoTasksCard({ title = 'Your purchase orders' }: { title?: stri
             <Link href="/procurement?tab=tasks" className="block py-2 hover:opacity-90 min-w-0">
               <span className="block text-[10px] font-black uppercase tracking-wider text-success">{r.label}</span>
               <span className="mt-0.5 flex items-baseline gap-3 min-w-0">
-                <span className="min-w-0 flex-1 truncate text-sm text-white/85"><span className="font-bold">{r.ref}</span> · {r.who}</span>
+                <span className="min-w-0 flex-1 truncate text-sm text-white/85"><span className="font-bold">{r.ref}</span>{r.at ? ` · ${new Date(r.at).toLocaleDateString('en-PK', { day: '2-digit', month: 'short' })}` : ''} · {r.who}</span>
                 <span className="shrink-0 font-mono text-xs text-white/60">{pkr(r.total)}</span>
               </span>
             </Link>

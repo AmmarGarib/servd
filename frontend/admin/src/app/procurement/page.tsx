@@ -605,6 +605,7 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
                     <LinkButton type="button" onClick={() => setDetailId(po.id === detailId ? null : po.id)}>
                       {po.reference ?? po.id.slice(-8)}
                     </LinkButton>
+                    <span className="block text-xs text-s-muted md:hidden">{fmt(po.createdAt)}</span>
                   </td>
                   <td className="px-4 py-3 text-s-text font-medium">
                     {noSupplier(po)
@@ -873,6 +874,14 @@ function PoChainPanel({ po }: { po: PurchaseOrder }) {
           </li>
         ))}
       </ol>
+      <p className="text-xs text-s-muted">
+        Raised {fmt(po.createdAt)}
+        {approved && po.approvedAt ? ` · approved ${fmt(po.approvedAt)}` : ''}
+        {po.invoiceDate ? ` · invoice dated ${fmt(po.invoiceDate)}` : ''}
+        {po.completedAt ? ` · bought ${fmt(po.completedAt)}` : ''}
+        {grn ? ` · received ${fmt(grn.receivedAt)}` : ''}
+        {po.expectedDate ? ` · expected ${fmt(po.expectedDate)}` : ''}
+      </p>
       {po.status === 'draft' && po.returnNote && (
         <p className="text-xs text-s-amber">Returned{n?.returnedBy ? ` by ${n.returnedBy}` : ''}: {po.returnNote}</p>
       )}
@@ -3193,7 +3202,7 @@ function ApprovalsTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
               <tbody>
                 {orders.map((po) => (
                   <tr key={po.id} className="border-b border-s-border/50 last:border-0 hover:bg-s-surface/30">
-                    <td className="px-4 py-3 font-mono text-xs text-primary-ink">{po.reference ?? po.id.slice(-8)}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-primary-ink">{po.reference ?? po.id.slice(-8)}<span className="block font-sans text-s-muted md:hidden">{fmt(po.createdAt)}</span></td>
                     <td className="px-4 py-3 text-s-text font-medium">{poSupplierName(po)}</td>
                     <td className="px-4 py-3 text-s-muted hidden md:table-cell">{fmt(po.createdAt)}</td>
                     <td className="px-4 py-3 text-s-text font-bold text-right">{fmtPkrWhole(po.totalCents)}</td>

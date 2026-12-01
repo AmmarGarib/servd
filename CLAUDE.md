@@ -1608,6 +1608,15 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   (`accountStatement.ts cancelledPairIds`, `hiddenCancelled` + an export note);
   `?showCancelled=1` ("Show adjustment entries") brings them back; opening and
   closing never change. Diff of a change: `GET /accounting/journal-requests/:id/diff`.
+- **Payroll narration names the month (owner, 2026-12-01: "It should show Month name, instead of dates only").** New
+  payroll postings are written "Payroll November 2026" (`hr/ledger.ts`, via `accounting/particulars.ts monthNamed`);
+  entries posted before keep their stored text and are shown with the month name at display time (`readableDescription`,
+  statement memos, payments register; admin `JournalBits.tsx monthNamed`). The entry panel's date reads "30 November
+  2026". Run periods stay `YYYY-MM` in data. Tests: `tests/monthNamed.test.ts`.
+- **Every purchasing screen shows its date (owner, 2026-12-01: "there's no date mentioned on POs … find each place").**
+  PO lists show the raised date under the PO number on phones; the PO detail lists raised / approved / invoice / bought /
+  received / expected dates; My tasks cards, the GRN list (received date), the approvals inbox (Raised on / Received on)
+  and the supplier's PO email (PO date) carry one. A new purchasing list or card shows its document date at every width.
 - **Voucher types and Duplicate (owner, 2026-10-23: "at Voucher it should give option to opt Payment
   voucher (PV), journal voucher (JV), Receiving voucher (RV) and adjustment voucher (AV)"; "give option to
   generate duplicate voucher of existing entry").** A manual entry takes `voucherKind` PV | JV | RV | AV

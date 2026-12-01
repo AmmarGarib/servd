@@ -606,6 +606,7 @@ export async function sendPoToSupplier(poId: string, userId: string) {
               <td style="padding:12px;text-align:right;font-weight:bold;">${fmt(toCents(po.totalCents))}</td></tr>
         </tfoot>
       </table>
+      <p><strong>PO date:</strong> ${po.createdAt.toDateString()}</p>
       ${po.expectedDate ? `<p><strong>Expected delivery:</strong> ${po.expectedDate.toDateString()}</p>` : ''}
       ${po.notes ? `<p><strong>Notes:</strong> ${po.notes}</p>` : ''}
       <p style="color:#888;font-size:12px;margin-top:32px;">Sent via servd procurement.</p>
@@ -613,6 +614,7 @@ export async function sendPoToSupplier(poId: string, userId: string) {
 
   const text = [
     `Purchase Order ${ref}`,
+    `PO date: ${po.createdAt.toDateString()}`,
     `Hi ${po.supplier.name}, please supply:`,
     '',
     ...po.lines.map((l) => `- ${l.inventoryItem.name}: ${shown(l).quantity} ${shown(l).unit} @ ${fmt(shown(l).rateCents)}/${shown(l).unit}${specOf(l) ? ` (spec: ${specOf(l)})` : ''}`),

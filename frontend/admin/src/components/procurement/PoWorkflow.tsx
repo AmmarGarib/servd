@@ -284,7 +284,7 @@ function BuyCard({ po }: { po: WfPo }) {
   const noSupplier = !!po.supplier?.systemKind
   return (
     <Card title={`${ref(po)} — ${noSupplier ? 'supplier not chosen yet' : po.supplier?.name ?? ''}`}
-      sub={<>{fmtPkrWhole(po.totalCents)} · {po.lines.length} line{po.lines.length === 1 ? '' : 's'} · {po.payByCash ? 'Paid in cash from your box' : 'On the supplier\'s credit'}</>}>
+      sub={<>Raised {day(po.createdAt)}{po.approvedAt ? ` · approved ${day(po.approvedAt)}` : ''} · {fmtPkrWhole(po.totalCents)} · {po.lines.length} line{po.lines.length === 1 ? '' : 's'} · {po.payByCash ? 'Paid in cash from your box' : 'On the supplier\'s credit'}</>}>
       {po.receiptReturnNote && <p className="text-xs text-s-red">Sent back by the requester: {po.receiptReturnNote}</p>}
       {noSupplier && <p className="text-xs text-s-amber">Choose the supplier on the Purchase Orders tab before completing it.</p>}
       {po.invoiceFiles > 0 && (
@@ -368,7 +368,7 @@ function ConfirmCard({ po }: { po: WfPo }) {
   const bad = po.lines.some((l) => !(Number(qty[l.id]) >= 0) || qty[l.id] === '')
   return (
     <Card title={`${ref(po)} — ${po.supplier?.name ?? ''}`}
-      sub={<>Bought on invoice {po.invoiceNumber ?? '—'} ({day(po.invoiceDate)}) · {fmtPkrWhole(po.totalCents)}</>}>
+      sub={<>Raised {day(po.createdAt)} · bought on invoice {po.invoiceNumber ?? '—'} ({day(po.invoiceDate)}) · {fmtPkrWhole(po.totalCents)}</>}>
       <DraftNotice draft={draft} />
       <RecordFiles ownerType="purchase_order" ownerId={po.id} canUpload={false} title="Supplier's invoice / bill" tenantId={po.supplier?.tenantId ?? undefined} lazy />
       <div className="space-y-2">
@@ -450,7 +450,7 @@ function FixCard({ g }: { g: WfFix }) {
     onSuccess: () => { draft.clear(); invalidateAll(qc, g.po.id) },
   })
   return (
-    <Card title={`${g.grnNumber} — ${ref(g.po)} — ${g.po.supplier?.name ?? ''}`} sub={`Invoice ${g.invoiceNumber ?? '—'}`}>
+    <Card title={`${g.grnNumber} — ${ref(g.po)} — ${g.po.supplier?.name ?? ''}`} sub={`Invoice ${g.invoiceNumber ?? '—'} · ${day(g.invoiceDate)}`}>
       <DraftNotice draft={draft} />
       {g.returnNote && <p className="text-xs text-s-red">Returned: {g.returnNote}</p>}
       <RecordFiles ownerType="purchase_order" ownerId={g.po.id} canUpload title="Supplier's invoice / bill" tenantId={g.po.supplier?.tenantId ?? undefined} />
@@ -532,7 +532,7 @@ export function GrnsTab({ initialId }: { initialId?: string | null }) {
                     <tbody>
                       {rows.map((g) => (
                         <tr key={g.id} className="border-b border-s-border/50 last:border-0 hover:bg-s-surface/30">
-                          <td className="px-3 py-2.5"><LinkButton onClick={() => setOpenId(openId === g.id ? null : g.id)}>{g.grnNumber}</LinkButton></td>
+                          <td className="px-3 py-2.5"><LinkButton onClick={() => setOpenId(openId === g.id ? null : g.id)}>{g.grnNumber}</LinkButton><span className="block text-xs text-s-muted whitespace-nowrap">{day(g.receivedAt)}</span></td>
                           <td className="px-3 py-2.5 text-s-text whitespace-nowrap">{g.po?.reference ?? '—'}</td>
                           <td className="px-3 py-2.5 text-s-text">{g.supplier?.name ?? '—'}</td>
                           <td className="px-3 py-2.5 text-s-muted hidden md:table-cell">{g.invoiceNumber ?? '—'}</td>

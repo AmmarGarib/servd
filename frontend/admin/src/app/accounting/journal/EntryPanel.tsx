@@ -14,7 +14,7 @@ import { Button, ErrorBanner, Field, Input, LinkButton, SidePanel } from '@/comp
 import { RecordFiles } from '@/components/files/RecordFiles'
 import { CostSplitDialog, splitToText, usePreviewQuery } from '@/components/finance/CostSplitDialog'
 import { useAuthStore } from '../../../store/auth'
-import { StatusBadge, SubAccountSelect, readableDescription } from './JournalBits'
+import { StatusBadge, SubAccountSelect, readableDescription, monthNamed, longDate } from './JournalBits'
 import { PENDING_MSG, isPending, pktDate, type EntryDetail, type RegRow } from './journalTypes'
 
 const inputCls = 'py-1.5'
@@ -128,7 +128,7 @@ export function EntryPanel({ entryId, tenantId, onClose, onEditAmounts, onDuplic
 
   return (
     <SidePanel wide title={e ? `${e.voucherNo ?? 'Entry'} · ${fmtPkr(total)}` : 'Journal entry'}
-      subtitle={e ? `${pktDate(e.entryDate)}${e.companyName ? ` · ${e.companyName}` : ''}` : undefined} onClose={onClose}>
+      subtitle={e ? `${longDate(pktDate(e.entryDate))}${e.companyName ? ` · ${e.companyName}` : ''}` : undefined} onClose={onClose}>
       {isLoading && <p className="text-sm text-s-muted">Loading…</p>}
       {error && <ErrorBanner message={(error as Error).message} />}
       {e && (
@@ -205,7 +205,7 @@ export function EntryPanel({ entryId, tenantId, onClose, onEditAmounts, onDuplic
                         <td className="py-1.5 pr-2">
                           <span className="font-mono text-s-muted mr-1">{l.accountCode}</span><span className="text-s-text">{l.accountName}</span>
                           {l.conceptName && <span className="block text-s-muted">Brand: {l.conceptName}</span>}
-                          {l.memo && <span className="block text-s-muted">{l.memo}</span>}
+                          {l.memo && <span className="block text-s-muted">{monthNamed(l.memo)}</span>}
                           {l.subAccounts.map((s) => (
                             <span key={s.subAccountId} className="mt-0.5 mr-1 inline-block s-badge-purple">{s.name} · {fmtPkr(s.amountCents)}</span>
                           ))}

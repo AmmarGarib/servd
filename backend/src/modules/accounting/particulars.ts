@@ -17,8 +17,16 @@ const VOUCHER_REF = /^cashvoucher\.[a-z_]+:([A-Za-z0-9-]+)(?:@\d+)?$/
 const SPEND_REF = /^pettycash\.spend:([A-Za-z0-9-]+)(?:@\d+)?$/
 
 /** System keys (`order.complete:<uuid>`) in text → "the original entry". */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** "2026-11" → "November 2026" wherever a payroll month is written as a number (owner, 2026-12-01: "It should show
+ *  Month name, instead of dates only"). Display only — the stored text never changes. */
+export function monthNamed(d: string): string {
+  return d.replace(/\b(payroll(?: accrual)?|stipends?) (\d{4})-(0[1-9]|1[0-2])\b(?!-)/gi, (_m, w: string, y: string, mo: string) => `${w} ${MONTHS[Number(mo) - 1]} ${y}`)
+    .replace(/^(\d{4})-(0[1-9]|1[0-2])$/, (_m, y: string, mo: string) => `${MONTHS[Number(mo) - 1]} ${y}`)
+}
+
 export function readableDescription(d: string): string {
-  return d.replace(new RegExp(`([a-z_]+(?:\\.[a-z_]+)*):${UUID}(@\\d+)?`, 'gi'), 'the original entry')
+  return monthNamed(d).replace(new RegExp(`([a-z_]+(?:\\.[a-z_]+)*):${UUID}(@\\d+)?`, 'gi'), 'the original entry')
 }
 
 function voucherNarration(v: { purpose: string; payeeName: string | null }): string {

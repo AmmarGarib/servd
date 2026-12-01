@@ -226,6 +226,7 @@ const purchaseOrders: ApprovalProvider = {
         ['Supplier', poSupplierName(r.supplier)],
         ['Total', pkr(r.totalCents)],
         ['Lines', String(r.lines?.length ?? 0)],
+        ['Raised on', r.createdAt ? ymd(r.createdAt) : null],
         ['Raised by', r.createdBy ? names.get(r.createdBy) : null],
         ['Expected', r.expectedDate ? ymd(r.expectedDate) : null],
         ['Notes', r.notes],
@@ -282,6 +283,7 @@ function grnProvider(type: 'grn_finance' | 'grn'): ApprovalProvider {
           facts: facts([
             ['PO', r.po?.reference ?? null],
             ['Invoice', [r.invoiceNumber, r.invoiceDate ? ymd(r.invoiceDate) : null].filter(Boolean).join(' · ') || null],
+            ['Received on', r.receivedAt ? ymd(r.receivedAt) : null],
             ['Received value', pkr(r.valueCents)],
             ['Invoice value', pkr(r.invoicedCents)],
             ['Requester', r.names?.createdBy ?? null],

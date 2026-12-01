@@ -12,7 +12,7 @@ import { fmtPkr, startOfMonthPktIso, todayPktIso } from '../../../lib/money'
 import { Button, ErrorBanner, Input, LinkButton } from '@/components/finance/ui'
 import { ExportMenu } from '@/components/ui/ExportMenu'
 import { CompactEmptyState } from '@/components/ui/CompactEmptyState'
-import { AccountPicker, StatusBadge, readableDescription } from './JournalBits'
+import { AccountPicker, StatusBadge, readableDescription, monthNamed } from './JournalBits'
 import { pktDate, type ChartAccount, type EntryFlags } from './journalTypes'
 import { useBrandFilter } from '../../../store/brandFilter'
 
@@ -201,7 +201,7 @@ export function AccountsTab({ accountId, onAccountChange, onOpen }: {
                       <span className={`font-mono whitespace-nowrap ${l.debitCents ? '' : 'text-s-muted'}`}>{l.debitCents ? `Dr ${fmtPkr(l.debitCents)}` : `Cr ${fmtPkr(l.creditCents)}`}</span>
                     </div>
                     <span className="block text-s-text break-words">{l.particulars ?? readableDescription(l.description)}</span>
-                    {l.memo && <span className="block text-s-muted break-words">{l.memo}</span>}
+                    {l.memo && <span className="block text-s-muted break-words">{monthNamed(l.memo)}</span>}
                     <div className="flex items-start justify-between gap-2 mt-0.5">
                       <span className="min-w-0">{l.status && l.status !== 'live' && <StatusBadge status={l.status} reversedBy={l.reversedBy} reverses={l.reverses} />}</span>
                       <span className="font-mono text-s-muted whitespace-nowrap">Balance {fmtPkr(l.balanceCents)}</span>
@@ -241,7 +241,7 @@ export function AccountsTab({ accountId, onAccountChange, onOpen }: {
                         <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(l.entryId) }} className="text-left text-s-text hover:underline">
                           {l.voucherNo && <span className="font-mono font-semibold mr-1">{l.voucherNo}</span>}{l.particulars ?? readableDescription(l.description)}
                         </button>
-                        {l.memo && <span className="block text-s-muted">{l.memo}</span>}
+                        {l.memo && <span className="block text-s-muted">{monthNamed(l.memo)}</span>}
                         {l.status && l.status !== 'live' && <span className="mt-0.5 inline-block"><StatusBadge status={l.status} reversedBy={l.reversedBy} reverses={l.reverses} /></span>}
                       </td>
                       <td className="py-1.5 px-3 text-right font-mono whitespace-nowrap">{l.debitCents ? fmtPkr(l.debitCents) : ''}</td>

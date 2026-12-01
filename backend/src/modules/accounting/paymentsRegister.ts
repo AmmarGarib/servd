@@ -35,7 +35,7 @@ import { prisma } from '../../lib/prisma.js'
 import { AppError, NotFoundError } from '../../lib/errors.js'
 import { FIXED_MONEY_CODES, BANK_CODE_EXCLUDED, moneyCodesOf } from '../../lib/moneyAccounts.js'
 import { toCents } from '../../lib/money.js'
-import { particularsOf } from './particulars.js'
+import { particularsOf, monthNamed } from './particulars.js'
 
 type Db = Prisma.TransactionClient | typeof prisma
 
@@ -634,7 +634,7 @@ async function sourceDetails(db: Db, aggs: Array<{ id: string; tenantId: string;
     const tax = await accrualTax(db, pays)
     for (const x of of('hr.payroll.payment')) {
       const r = rm.get(x.sourceId)
-      set(x.entryId, { voucherNumber: r ? `Payroll ${r.period}` : undefined, payee: r ? `Staff payroll ${r.period}` : undefined, whtCents: tax.get(x.entryId) ?? 0 })
+      set(x.entryId, { voucherNumber: r ? `Payroll ${monthNamed(r.period)}` : undefined, payee: r ? `Staff payroll ${monthNamed(r.period)}` : undefined, whtCents: tax.get(x.entryId) ?? 0 })
     }
   })())
   const hrRecordTypes = ['hr.final_settlement.payment', 'hr.loan.disbursement']

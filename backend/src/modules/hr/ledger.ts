@@ -31,6 +31,7 @@
 
 import type { HrRecord, Prisma } from '@prisma/client'
 import { classifyPaymentTx, type ClassificationInput } from '../accounting/paymentsRegister.js'
+import { monthNamed } from '../accounting/particulars.js'
 import { serviceClient as prisma } from '../../lib/prisma.js'
 import { AppError } from '../../lib/errors.js'
 import { ACCT, postJournalEntry, reverseJournalEntry, type JournalLineInput } from '../accounting/journal.js'
@@ -179,14 +180,14 @@ export async function reclassRunOfficeWagesTx(tx: Tx, runId: string, postedBy: s
   const byEmployee = old?.byEmployee ?? new Map<string, number>()
   const total = [...byEmployee.values()].reduce((a, v) => a + v, 0)
   if (total !== on6032) return { posted: false, reason: `6032 holds ${on6032}, the payslips say ${total} — move it by hand` }
-  const memo = `Payroll ${run.period} office wages → Wages Expense`
+  const memo = `Payroll ${monthNamed(run.period)} office wages → Wages Expense`
   const lines: JournalLineInput[] = [
     { accountCode: officeCode, type: 'debit', amountCents: on6032, memo },
     { accountCode: ACCT.WAGES_MANAGEMENT, type: 'credit', amountCents: on6032, memo },
   ]
   const post = (entryDate: Date) => postJournalEntry({
     tenantId: run.tenantId, sourceType: WAGES_RECLASS, sourceId: runId,
-    description: `Payroll ${run.period}: office wages moved from 6032 to ${officeCode} Wages Expense`,
+    description: `Payroll ${monthNamed(run.period)}: office wages moved from 6032 to ${officeCode} Wages Expense`,
     entryDate, postedBy, lines,
   }, { tx })
   try { await post(entry.entryDate) } catch (err) {
@@ -238,14 +239,14 @@ export async function postPayrollAccrual(tx: Tx, runId: string, postedBy: string
     throw new AppError('PAYROLL_UNBALANCED', `Payroll ${run.period} does not balance by ${drift} paisa — recalculate it`, 409)
   }
   const [y, m] = run.period.split('-').map(Number) as [number, number]
-  const lines = toLines(signed, `Payroll ${run.period}`)
+  const lines = toLines(signed, `Payroll ${monthNamed(run.period)}`)
   if (lines.length < 2) return null // nothing to post (an empty month)
   await assertLineAccounts(tx, run.tenantId, lines)
   const res = await postJournalEntry({
     tenantId: run.tenantId,
     sourceType: RUN_ACCRUAL,
     sourceId,
-    description: `Payroll ${run.period}`,
+    description: `Payroll ${monthNamed(run.period)}`,
     entryDate: new Date(Date.UTC(y, m, 0)),
     postedBy,
     lines,
@@ -439,7 +440,7 @@ export async function postPayrollPayment(runId: string, paidBy: string, from: Pa
         tenantId: run.tenantId,
         sourceType: 'hr.payroll.payment',
         sourceId: run.id,
-        description: `Payroll ${run.period} paid`,
+        description: `Payroll ${monthNamed(run.period)} paid`,
         entryDate: paidOn,
         postedBy: paidBy,
         lines,
