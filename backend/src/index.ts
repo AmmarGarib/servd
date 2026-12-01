@@ -1348,6 +1348,8 @@ async function build() {
   try {
     const { moveOfficeWagesToWagesExpense } = await import('./modules/hr/payrollSubLedgerBackfill.js')
     for (const r of await moveOfficeWagesToWagesExpense()) fastify.log.info(`[payroll] office wages of run ${r.runId}: ${r.posted ? 'moved to Wages Expense' : `not moved (${r.reason})`}`)
+    const { retagOldSplits } = await import('./modules/intercompany/costSplit.js')
+    for (const r of await retagOldSplits()) fastify.log.info(`[cost split] ${r.splitId}: sub-accounts carried to ${r.shares} share(s)`)
   } catch (err) {
     fastify.log.warn(`[payroll] office wages move skipped: ${(err as Error).message}`)
   }

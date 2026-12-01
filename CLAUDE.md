@@ -1875,7 +1875,7 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   its tags in the same proportion (`costSplit.ts carrySubAccountsTx`): the source's credit line is tagged to the SAME
   sub-accounts (each drops by its part), the receiver's debit line to a sub-account of the same NAME on its own account
   (found, else opened as `manual`; that account's sub-accounts are switched on); the untagged rest stays untagged; tags
-  only, never an amount or posting; the reversal mirrors them. Splits posted before are not re-tagged. Dated `entryDate` (default the source entry's date); a
+  only, never an amount or posting; the reversal mirrors them. Splits posted before are re-tagged the same way at boot (`retagOldSplits`, idempotent; owner: "Re-tag the older splits too"). Dated `entryDate` (default the source entry's date); a
   closed month in any company 422 `PERIOD_LOCKED`, reopened books CEO only. One POSTED split per entry (partial unique
   index, 409 `ALREADY_SPLIT`); reverse = every share's transfer reversed on the split's date in one transaction (409
   `NOT_POSTED`), then it may be split again; a share is never reversed from the transfers list (409

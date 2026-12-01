@@ -21,7 +21,7 @@ const { ensureChartOfAccounts } = await import('../src/lib/chartOfAccounts.js')
 const { postJournalEntry } = await import('../src/modules/accounting/journal.js')
 const { parsePktEndOfDay, fmtPktDate } = await import('../src/modules/accounting/dates.js')
 const { intercompanyRoutes } = await import('../src/modules/intercompany/routes.js')
-const { spread, allocateShares } = await import('../src/modules/intercompany/costSplit.js')
+const { spread, allocateShares, retagOldSplits } = await import('../src/modules/intercompany/costSplit.js')
 const { flushNotifications } = await import('../src/lib/staffNotify.js')
 
 const PREFIX = `cs-${Date.now()}`
@@ -368,6 +368,23 @@ describe('sub-accounts follow the split (owner, 2026-12-01)', () => {
     const again = await call(fin, 'POST', '/splits', { sourceEntryId: r0.entryId, mode: 'amount', shares: [{ tenantId: B, amountCents: 10_000 }], memo: 'A tenth of it' })
     expect(again.statusCode, again.body).toBe(201)
     expect(await prisma.subAccount.count({ where: { tenantId: B, accountId: accB.id, name: { startsWith: PREFIX } } })).toBe(2)
+    expect((await subBalances(A, '6170')).get(`${PREFIX} Ali Raza`)).toBe(27_000)
+  })
+
+  it('a split posted before gets the same tags at boot, once', async () => {
+    const id = (await prisma.costSplit.findFirstOrThrow({ where: { tenantId: A, status: 'posted', memo: 'A tenth of it' }, include: { shares: true } }))
+    const tr = await prisma.intercompanyTransfer.findUniqueOrThrow({ where: { id: id.shares[0]!.intercompanyTransferId } })
+    // As an old split: its two entries carry no tags.
+    await prisma.journalLineSubAccount.deleteMany({ where: { line: { journalEntryId: { in: [tr.debtorEntryId!, tr.creditorEntryId!] } } } })
+    expect((await subBalances(A, '6170')).get(`${PREFIX} Ali Raza`)).toBe(30_000)
+    const ran = await retagOldSplits()
+    expect(ran.some((r) => r.splitId === id.id)).toBe(true)
+    expect((await subBalances(A, '6170')).get(`${PREFIX} Ali Raza`)).toBe(27_000)
+    expect((await subBalances(A, '6170')).get(`${PREFIX} Sara Khan`)).toBe(45_000)
+    const b = await prisma.journalLineSubAccount.findMany({ where: { line: { journalEntryId: tr.debtorEntryId! } }, select: { amountCents: true, tenantId: true } })
+    expect(b.map((x) => Number(x.amountCents)).sort((x, y) => x - y)).toEqual([3_000, 5_000])
+    expect(b.every((x) => x.tenantId === B)).toBe(true)
+    expect((await retagOldSplits()).some((r) => r.splitId === id.id)).toBe(false)
     expect((await subBalances(A, '6170')).get(`${PREFIX} Ali Raza`)).toBe(27_000)
   })
 })

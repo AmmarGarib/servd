@@ -520,6 +520,47 @@ async function carrySubAccountsTx(tx: Tx, a: {
   }
 }
 
+/**
+ * Splits posted before sub-accounts followed the split (owner, 2026-12-01: "Re-tag the older splits too"): every
+ * POSTED split whose source lines carry sub-account tags gets the same tags `carrySubAccountsTx` writes today, from
+ * what the split itself recorded (its lines and each share's lines). Tags only — nothing is posted or changed.
+ * Idempotent (a share whose source-side entry already carries tags is skipped); run at every boot.
+ */
+export async function retagOldSplits(): Promise<Array<{ splitId: string; shares: number }>> {
+  const done: Array<{ splitId: string; shares: number }> = []
+  const splits = await serviceClient.costSplit.findMany({ where: { status: 'posted' }, include: { shares: true }, orderBy: { createdAt: 'asc' } })
+  for (const sp of splits) {
+    try {
+      const lines = (Array.isArray(sp.lines) ? sp.lines : []) as unknown as SplitLine[]
+      if (lines.length === 0 || lines.some((l) => !l?.lineId)) continue
+      const n = await serviceClient.$transaction(async (tx) => {
+        const tagsOfLine = await sourceTagsTx(tx, lines)
+        if (tagsOfLine.size === 0) return 0
+        let shares = 0
+        for (const sh of sp.shares) {
+          const t = await tx.intercompanyTransfer.findUnique({ where: { id: sh.intercompanyTransferId }, select: { status: true, debtorEntryId: true, creditorEntryId: true } })
+          if (!t || t.status !== 'posted' || !t.debtorEntryId || !t.creditorEntryId) continue
+          if (await tx.journalLineSubAccount.findFirst({ where: { line: { journalEntryId: { in: [t.creditorEntryId, t.debtorEntryId] } } }, select: { id: true } })) continue
+          // The share's lines are the split's lines it took from, in order (zero parts left out).
+          const took = (Array.isArray(sh.lines) ? sh.lines : []) as unknown as Array<{ accountCode: string; conceptId: string | null; amountCents: number }>
+          const part = lines.map(() => 0)
+          let k = 0
+          for (let i = 0; i < lines.length && k < took.length; i++) {
+            const x = took[k]!
+            if (x.accountCode === lines[i]!.accountCode && (x.conceptId ?? null) === (lines[i]!.conceptId ?? null)) { part[i] = toCents(x.amountCents); k++ }
+          }
+          if (k !== took.length) continue
+          await carrySubAccountsTx(tx, { sourceTenantId: sp.tenantId, receiverTenantId: sh.tenantId, lines, part, tagsOfLine, debtorEntryId: t.debtorEntryId, creditorEntryId: t.creditorEntryId, actorId: sp.createdById })
+          shares++
+        }
+        return shares
+      }, TX_OPTS)
+      if (n > 0) done.push({ splitId: sp.id, shares: n })
+    } catch { /* one split never stops the rest; it is tried again at the next boot */ }
+  }
+  return done
+}
+
 // ─── Reverse ─────────────────────────────────────────────────────────────────
 
 /** Reverse a posted split: every share's transfer in both books, dated the split's own date, in ONE transaction. */
