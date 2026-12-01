@@ -3470,8 +3470,8 @@ the run (409 `RUN_COST_SPLIT` — reverse the split first). Back to draft, lock 
 reversed; audit `hr.payroll.reopen_locked`. Admin: "Reopen to edit" on a locked, unpaid run (CEO). Tests:
 `tests/payrollFinanceReview.test.ts`.
 **Finance reopens a locked run too (owner, 2026-12-01: "Give this option to Finance … then it will go for approval to
-CEO").** Role finance holding `accounting`, a member of the run's company (another company 404), LOCKED runs only (an
-approved, unlocked one stays PAYROLL_APPROVERS'); same refusals (paid, cost split). Not an approval: the draft goes HR →
+CEO").** Role finance holding `accounting`, a member of the run's company (another company 404), an APPROVED or LOCKED
+run (the owner's run was Approved, not Locked); same refusals (paid, cost split). Not an approval: the draft goes HR →
 finance → the CEO's approval again; the company's CEO(s) get bell `payroll.reopened`.
 **Deductions by type (owner, 2026-10-30: "Make sub categories for deductions column, e.g: Late, Advances, loan,
 IPD, etc to select by HR").** Per-company types in HR settings `deductionTypes` (`logic.ts DEFAULT_DEDUCTION_TYPES`:

@@ -3183,12 +3183,12 @@ export async function hrRoutes(fastify: FastifyInstance) {
   })
 
   fastify.post<{ Params: { id: string } }>('/payroll/runs/:id/reopen', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
-    // Finance reopens a LOCKED run too (owner, 2026-12-01: "Give this option to Finance … then it will go for approval
+    // Finance reopens an APPROVED or LOCKED run too (owner, 2026-12-01: "Give this option to Finance … then it will go for approval
     // to CEO"): role finance holding 'accounting', a member of the run's company (else 404). It is not an approval —
     // the reopened draft goes HR → finance → the CEO's approval again, and the CEO is told on the bell.
     const su0 = req.staffUser!
     const peek = su0.role === 'finance' ? await prisma.hrPayrollRun.findUnique({ where: { id: req.params.id } }) : null
-    const financeReopen = !!peek && peek.status === 'locked' && su0.memberTenantIds.includes(peek.tenantId)
+    const financeReopen = !!peek && (peek.status === 'locked' || peek.status === 'approved') && su0.memberTenantIds.includes(peek.tenantId)
     if (financeReopen) await requireModule('accounting')(req)
     const { run, grant } = financeReopen ? { run: peek!, grant: null } : await payrollDecision(req, req.params.id, 'reopen')
     // Back to HR as a draft: it goes through finance again (the finance check is cleared).
@@ -3217,7 +3217,7 @@ export async function hrRoutes(fastify: FastifyInstance) {
         const ceos = await ceosOf(run.tenantId)
         await notifyStaffMany(ceos.map((userId) => ({
           userId, tenantId: run.tenantId, kind: 'payroll.reopened' as const, severity: 'warning' as const,
-          title: `Locked payroll ${run.period} reopened by finance`,
+          title: `${locked ? 'Locked' : 'Approved'} payroll ${run.period} reopened by finance`,
           body: `${by.email} reopened it to edit. Its wages entry is reversed; it comes back to you for approval once HR and finance have passed it.`,
           link: `/hr/payroll/${run.id}`, entityType: 'HrPayrollRun', entityId: run.id, actorId: by.id,
           dedupeKey: `payroll.reopened:${run.id}:${Date.now()}`,

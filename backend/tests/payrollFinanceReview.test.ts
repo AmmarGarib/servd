@@ -235,8 +235,11 @@ describe('payroll: HR → finance → CEO', () => {
     const net = (await runOf('ceo', runA)).payslips.reduce((a, x) => a + (x as unknown as { netCents: number }).netCents, 0)
     const first = await lines(`hr.payroll.accrual:${runA}`)
     expect(first.filter((l) => l.account.code === '2020' && l.type === 'credit').reduce((a, l) => a + Number(l.amountCents), 0)).toBe(net)
-    // Reopen sends it back through finance and reverses the entry.
-    const re = await call('ceo', 'POST', `/hr/payroll/runs/${runA}/reopen`)
+    // Reopen sends it back through finance and reverses the entry. Finance may reopen an approved run too
+    // (owner, 2026-12-01); HR and another company's finance may not.
+    expect((await call('hr', 'POST', `/hr/payroll/runs/${runA}/reopen`)).statusCode).toBe(403)
+    expect((await call('finB', 'POST', `/hr/payroll/runs/${runA}/reopen`)).statusCode).toBe(404)
+    const re = await call('fin', 'POST', `/hr/payroll/runs/${runA}/reopen`)
     expect(re.statusCode, re.body).toBe(200)
     expect(re.json().status).toBe('draft')
     expect((await lines(`hr.payroll.accrual.reversal:${runA}`)).length).toBe(first.length)
