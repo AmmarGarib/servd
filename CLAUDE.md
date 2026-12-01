@@ -3649,6 +3649,12 @@ off, Leave, Half day, In, Out); a filter swaps the month grid for a day-by-day l
 Worked out on the screen from the month already loaded (`components/hr/interns/AttendanceTab.tsx`, no API change): a
 working day with no mark is "Not marked" — never Absent, because the stipend pays it until HR marks it absent — and a
 non-working day with no mark is a Day off.
+**An intern registered late (owner, 2026-12-01: "Haider joined from 1st Nov but was registered in servd from 5th Nov").**
+`POST /hr/interns/attendance/bulk` skips a day before `Intern.startDate` as `BEFORE_START` (a day after the last day stays
+`OUTSIDE_INTERNSHIP`); the result dialog (`BulkInternAttendance.tsx`) then offers "Move the start date and mark these
+days" — the existing `PATCH /hr/interns/:id {startDate}` (HR, `dates_changed` in the history) to the earliest day picked,
+then the same bulk call again. No new route. A paid intern's stipend then counts from the new start. Tests:
+`tests/internManagement.test.ts`.
 
 ### Till flow (owner, 2026-10-20)
 

@@ -215,6 +215,14 @@ describe('attendance', () => {
       expect((await send('PUT', 'hr', `/hr/interns/${intern.a1}/attendance/${day}`, { status })).statusCode).toBe(200)
     }
     expect(codeOf(await send('PUT', 'hr', `/hr/interns/${intern.a1}/attendance/2026-09-01`, { status: 'present' }))).toBe('OUTSIDE_INTERNSHIP')
+    // Days before the recorded start date are their own reason (owner, 2026-12-01: an intern registered late);
+    // moving the start date back lets HR mark them.
+    const early = await send('POST', 'hr', '/hr/interns/attendance/bulk', { internIds: [intern.a1], from: '2026-09-10', to: '2026-09-11', status: 'present' })
+    expect((early.json() as { created: number; skipped: Array<{ reason: string }> }).skipped.map((x) => x.reason)).toEqual(['BEFORE_START', 'BEFORE_START'])
+    expect((await send('PATCH', 'hr', `/hr/interns/${intern.a1}`, { startDate: '2026-09-10' })).statusCode).toBe(200)
+    expect((await send('POST', 'hr', '/hr/interns/attendance/bulk', { internIds: [intern.a1], from: '2026-09-10', to: '2026-09-11', status: 'present' })).json().created).toBe(2)
+    await prisma.internAttendance.deleteMany({ where: { internId: intern.a1, date: { lt: D('2026-09-15') } } })
+    expect((await send('PATCH', 'hr', `/hr/interns/${intern.a1}`, { startDate: '2026-09-15' })).statusCode).toBe(200)
     const adj = await send('PUT', 'hr', `/hr/interns/${intern.a1}/attendance/2026-10-01`, { status: 'late', note: 'Came at 10:30' })
     expect(adj.json().status).toBe('late')
     const log = await prisma.auditLog.findFirst({ where: { action: 'hr.intern.attendance_adjust', entityId: adj.json().id } })

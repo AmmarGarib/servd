@@ -37,12 +37,25 @@ export function BulkInternAttendance({ interns, month, onClose }: { interns: Att
     onSuccess: (r) => { setResult(r); setErr(''); void qc.invalidateQueries({ queryKey: ['intern-attendance'] }); void qc.invalidateQueries({ queryKey: ['intern'] }) },
     onError: (e) => setErr(apiErrors(e).message),
   })
+  // Days before the start date on the intern's record (owner, 2026-12-01: "Haider joined from 1st Nov but was registered
+  // in servd from 5th Nov"): one click moves the start date back to the first such day and marks the days again.
+  const moveStart = useMutation({
+    mutationFn: async (moves: Array<{ id: string; startDate: string }>) => {
+      for (const m of moves) await api.patch(`/hr/interns/${m.id}`, { startDate: m.startDate })
+      return api.post<BulkResult>('/hr/interns/attendance/bulk', { internIds: [...sel], from, to, status, overwrite, ...(note.trim() && { note: note.trim() }) })
+    },
+    onSuccess: (r) => { setResult(r); setErr(''); void qc.invalidateQueries({ queryKey: ['intern-attendance'] }); void qc.invalidateQueries({ queryKey: ['intern'] }); void qc.invalidateQueries({ queryKey: ['interns'] }) },
+    onError: (e) => setErr(apiErrors(e).message),
+  })
   const label = (s: AttendanceStatus) => lk?.attendanceLabels[s] ?? ATTENDANCE_FALLBACK_LABEL[s]
   const toggle = (id: string) => setSel((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const bad = !sel.size ? 'Pick at least one intern' : !from || !to ? 'Pick the dates' : to < from ? 'The end date is before the start date' : ''
 
   if (result) {
     const byReason = result.skipped.reduce<Record<string, number>>((a, s) => ({ ...a, [s.reason]: (a[s.reason] ?? 0) + 1 }), {})
+    const early = new Map<string, string>()
+    for (const s of result.skipped) if (s.reason === 'BEFORE_START' && (!early.has(s.internId) || s.date < early.get(s.internId)!)) early.set(s.internId, s.date)
+    const moves = [...early.entries()].map(([id, startDate]) => ({ id, startDate }))
     return (
       <Modal title="Bulk attendance — result" onClose={onClose}>
         <div className="space-y-3">
@@ -60,6 +73,19 @@ export function BulkInternAttendance({ interns, month, onClose }: { interns: Att
                   {result.skipped.length > 200 && <li>…and {result.skipped.length - 200} more</li>}
                 </ul>
               </details>
+            </div>
+          )}
+          {moves.length > 0 && (
+            <div className="rounded-lg p-3 text-xs space-y-2" style={{ border: '1px solid rgb(var(--erp-primary-rgb) / 0.35)' }}>
+              <p className="font-bold text-white/85">These days are before the start date on the record</p>
+              <ul className="space-y-0.5 text-white/75">
+                {moves.map((m) => { const i = nameOf(m.id); return <li key={m.id} className="break-words">{i?.fullName ?? m.id}: recorded as starting {i?.startDate ? shortDate(i.startDate) : 'later'} — first day picked is {shortDate(m.startDate)}</li> })}
+              </ul>
+              <p className="text-white/60">If {moves.length === 1 ? 'the internship' : 'these internships'} really started earlier, move the start date and the days are marked {label(status)}. A paid intern&rsquo;s stipend then counts from the new start date. The change is kept in the intern&rsquo;s history.</p>
+              <button type="button" className={btn} disabled={moveStart.isPending} onClick={() => moveStart.mutate(moves)}>
+                {moveStart.isPending ? 'Saving…' : `Move the start date and mark ${moves.length === 1 ? 'these days' : 'them'}`}
+              </button>
+              <ErrorBox message={err} />
             </div>
           )}
           <div className="flex justify-end"><button type="button" className={btn} onClick={onClose}>Close</button></div>

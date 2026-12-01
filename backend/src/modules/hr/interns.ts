@@ -702,6 +702,9 @@ export async function internRoutes(fastify: FastifyInstance) {
           const skip = (reason: string) => skipped.push({ internId: i.id, date, reason })
           if (!(ENROLLED as string[]).includes(i.status)) { skip('NOT_ENROLLED'); continue }
           if (day > today) { skip('FUTURE'); continue }
+          // Before the recorded start date is its own reason (owner, 2026-12-01: an intern registered late) — the
+          // screen then offers to move the start date and mark again.
+          if (day < i.startDate) { skip('BEFORE_START'); continue }
           if (!withinInternship(i, day)) { skip('OUTSIDE_INTERNSHIP'); continue }
           if (b.status !== 'weekly_off' && !working.includes(day.getUTCDay())) { skip('NOT_A_WORKING_DAY'); continue }
           if (lockedMonths.has(`${i.id}:${periodOf(day)}`)) { skip('IN_PAYROLL'); continue }

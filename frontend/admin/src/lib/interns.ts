@@ -81,7 +81,7 @@ export const ATTENDANCE_FALLBACK_LABEL: Record<AttendanceStatus, string> = {
   present: 'Present', absent: 'Absent', late: 'Late', half_day: 'Half day', leave: 'Leave', weekly_off: 'Weekly off',
 }
 export const SKIP_REASON: Record<string, string> = {
-  NOT_ENROLLED: 'Not an approved intern yet', OUTSIDE_INTERNSHIP: 'Outside the internship', FUTURE: 'A day that has not come',
+  NOT_ENROLLED: 'Not an approved intern yet', OUTSIDE_INTERNSHIP: 'Outside the internship', BEFORE_START: 'Before the start date on the record', FUTURE: 'A day that has not come',
   NOT_A_WORKING_DAY: 'Not one of the intern’s working days', IN_PAYROLL: 'That month’s stipend payroll has left draft', ALREADY_MARKED: 'Already marked (tick “Replace marked days”)',
 }
 export const EVENT_LABEL: Record<string, string> = {
