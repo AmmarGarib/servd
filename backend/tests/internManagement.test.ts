@@ -318,12 +318,18 @@ describe('stipend payroll', () => {
     // Finance pays: a reference is needed for a bank transfer.
     expect(codeOf(await send('POST', 'fin', `/hr/interns/payroll/runs/${runId}/paid`, { method: 'bank_transfer' }))).toBe('PAYMENT_REFERENCE_REQUIRED')
     expect((await send('POST', 'hr', `/hr/interns/payroll/runs/${runId}/paid`, { method: 'cash' })).statusCode).toBe(403)
-    const paid = await send('POST', 'fin', `/hr/interns/payroll/runs/${runId}/paid`, { method: 'bank_transfer', reference: 'IBFT-778899', paidOn: '2026-11-05', classification: 'official', taxStatus: 'not_applicable' })
+    // Another company paid part from its own bank (owner, 2026-12-03): a note is needed, never more than the stipends.
+    const part = { method: 'bank_transfer', reference: 'IBFT-778899', paidOn: '2026-11-05', classification: 'official', taxStatus: 'not_applicable' }
+    expect(codeOf(await send('POST', 'fin', `/hr/interns/payroll/runs/${runId}/paid`, { ...part, takenOverCents: 100_000 }))).toBe('NOTE_REQUIRED')
+    expect(codeOf(await send('POST', 'fin', `/hr/interns/payroll/runs/${runId}/paid`, { ...part, takenOverCents: net + 1, takenOverNote: 'Company B paid its share itself' }))).toBe('TAKEN_OVER_TOO_MUCH')
+    expect((await prisma.internPayrollRun.findUnique({ where: { id: runId } }))!.status).toBe('approved')
+    const paid = await send('POST', 'fin', `/hr/interns/payroll/runs/${runId}/paid`, { ...part, takenOverCents: 100_000, takenOverNote: 'Company B paid its share itself' })
     expect(paid.statusCode, paid.body).toBe(200)
     expect(paid.json().status).toBe('paid')
     const pay = await prisma.journalEntry.findFirst({ where: { reference: `hr.intern_stipend.payment:${runId}` }, include: { lines: { include: { account: { select: { code: true } } } } } })
     expect(pay?.tenantId).toBe(T.A)
-    expect(pay!.lines.map((l) => [l.account.code, l.type, Number(l.amountCents)]).sort()).toEqual([['1020', 'credit', net], ['2025', 'debit', net]])
+    expect(pay!.lines.map((l) => [l.account.code, l.type, Number(l.amountCents)]).sort()).toEqual([['1020', 'credit', net - 100_000], ['2025', 'debit', net - 100_000]])
+    expect((paid.json().totals as { takenOver?: { cents: number } }).takenOver?.cents).toBe(100_000)
     expect(await prisma.paymentClassification.findUnique({ where: { journalEntryId: pay!.id } })).toMatchObject({ classification: 'official' })
     expect(codeOf(await send('POST', 'fin', `/hr/interns/payroll/runs/${runId}/paid`, { method: 'cash' }))).toBe('NOT_PAYABLE')
     // Employee payroll is untouched: no employee run, nothing on wages or Wages Payable.

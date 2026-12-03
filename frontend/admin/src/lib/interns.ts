@@ -246,7 +246,7 @@ export interface StipendSlip {
 }
 export interface StipendRun {
   id: string; tenantId: string; period: string; status: RunStatus; statusLabel: string
-  totals: { interns?: number; baseCents?: number; additionsCents?: number; deductionsCents?: number; netCents?: number; negativeSlips?: number }
+  totals: { interns?: number; baseCents?: number; additionsCents?: number; deductionsCents?: number; netCents?: number; negativeSlips?: number; takenOver?: { cents: number; note: string } }
   createdById: string | null; preparedByIds: string[]; sentToFinanceById: string | null
   financeNote: string | null; financeReturnNote: string | null; financeReturnedAt: string | null
   ceoReturnNote: string | null; ceoReturnedAt: string | null

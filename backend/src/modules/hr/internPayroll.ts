@@ -433,7 +433,12 @@ export async function internPayrollRoutes(fastify: FastifyInstance) {
     const body = z.object({
       method: z.enum(PAY_METHODS), bankAccountId: z.string().min(1).max(64).nullish(),
       reference: z.string().trim().max(100).nullish(), paidOn: z.string().regex(YMD).optional(),
+      // The part another company paid from its own bank (owner, 2026-12-03: "Yes, add it to stipend Mark paid also") —
+      // it comes off what leaves this company's money account; 2025 keeps that part until the settlement clears it.
+      takenOverCents: z.number().int().min(0).max(2_000_000_000).optional(), takenOverNote: z.string().trim().max(300).optional(),
     }).passthrough().parse(req.body ?? {})
+    const takenOver = body.takenOverCents ?? 0
+    if (takenOver > 0 && (body.takenOverNote ?? '').length < 10) throw new AppError('NOTE_REQUIRED', 'Say which company paid that part and how it was settled (10+ characters)', 422)
     const classification = classificationOf(req.body)
     const run = await runInScope(req, req.params.id)
     if (run.status !== 'approved') throw new AppError('NOT_PAYABLE', run.status === 'paid' ? 'This stipend payroll is already paid' : 'Only an approved stipend payroll can be paid', 409)
@@ -458,23 +463,26 @@ export async function internPayrollRoutes(fastify: FastifyInstance) {
       })
       const net = accrual ? accrual.lines.filter((l) => l.account.code === STIPENDS_PAYABLE_CODE && l.type === 'credit').reduce((s, l) => s + Number(l.amountCents), 0) : 0
       const money = await moneyAccountCode(tx, run.tenantId, { method: body.method, bankAccountId: body.bankAccountId ?? null })
+      if (takenOver > net) throw new AppError('TAKEN_OVER_TOO_MUCH', 'The part another company paid is more than these stipends', 422)
+      const payNow = net - takenOver
       let entryId: string | null = null
-      if (net > 0) {
+      if (payNow > 0) {
         const memo = `Intern stipends ${run.period} paid${body.reference ? ` — ref ${body.reference}` : ''}`
         const res = await postJournalEntry({
           tenantId: run.tenantId, sourceType: STIPEND_PAYMENT, sourceId: run.id, description: memo, entryDate: paidOn, postedBy: req.staffUser!.id,
           lines: [
-            { accountCode: STIPENDS_PAYABLE_CODE, type: 'debit', amountCents: net, memo },
-            { accountCode: money.code, type: 'credit', amountCents: net, memo },
+            { accountCode: STIPENDS_PAYABLE_CODE, type: 'debit', amountCents: payNow, memo },
+            { accountCode: money.code, type: 'credit', amountCents: payNow, memo },
           ],
         }, { tx })
         entryId = res.entryId
         await classifyPaymentTx(tx, { journalEntryId: entryId, input: classification, setById: req.staffUser!.id, tenantId: run.tenantId })
       }
-      return tx.internPayrollRun.update({ where: { id: run.id }, data: { paymentEntryId: entryId, paymentBankAccountId: money.bankAccountId } })
+      const totals = { ...((run.totals ?? {}) as Record<string, unknown>), ...(takenOver > 0 && { takenOver: { cents: takenOver, note: body.takenOverNote! } }) }
+      return tx.internPayrollRun.update({ where: { id: run.id }, data: { paymentEntryId: entryId, paymentBankAccountId: money.bankAccountId, totals: totals as Prisma.InputJsonValue } })
     }, { timeout: 60_000 })
     if (accrualPostedNow) await resolvePostingFailed('InternPayrollRun', run.id, STIPEND_ACCRUAL, 'Booked when the stipends were paid')
-    await auditRun(req, run, 'paid', { method: body.method, reference: body.reference ?? null, paidOn: paidOn.toISOString().slice(0, 10), paymentEntryId: paid.paymentEntryId })
+    await auditRun(req, run, 'paid', { method: body.method, reference: body.reference ?? null, paidOn: paidOn.toISOString().slice(0, 10), paymentEntryId: paid.paymentEntryId, ...(takenOver > 0 && { takenOverCents: takenOver, takenOverNote: body.takenOverNote }) })
     return paid
   })
 

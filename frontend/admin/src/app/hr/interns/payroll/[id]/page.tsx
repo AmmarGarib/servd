@@ -141,7 +141,7 @@ export default function InternPayrollRunPage() {
                 title="Move part of this stipend cost to other companies through inter-company charges">Split to companies</button>
             )}
             {run.status === 'paid' && (
-              <span className="text-xs font-bold text-success">Paid {shortDate(run.paidOn)} · {run.paymentMethod?.replace('_', ' ')}{run.paymentReference ? ` · ref ${run.paymentReference}` : ''}</span>
+              <span className="text-xs font-bold text-success">Paid {shortDate(run.paidOn)} · {run.paymentMethod?.replace('_', ' ')}{run.paymentReference ? ` · ref ${run.paymentReference}` : ''}{run.totals.takenOver ? ` · ${fmtPkr(run.totals.takenOver.cents)} paid by another company (${run.totals.takenOver.note})` : ''}</span>
             )}
             <span className="ml-auto flex flex-wrap gap-2">
               <ExportMenu className={btnGhost} label="Stipend sheet" path={`/hr/interns/payroll/runs/${id}/sheet`} filename={`intern-stipends-${run.period}`} onError={setErr} />
@@ -301,16 +301,25 @@ function PayModal({ run, onClose, onPaid }: { run: StipendRunView; onClose: () =
   const [err, setErr] = useState('')
   const clsError = paymentClassificationError(cls)
   const needsRef = method !== 'cash' && !reference.trim()
+  const [otherPaid, setOtherPaid] = useState(false)
+  const [overRupees, setOverRupees] = useState('')
+  const [overNote, setOverNote] = useState('')
+  const overCents = otherPaid ? Math.max(0, Math.round((Number(overRupees) || 0) * 100)) : 0
+  const overError = !otherPaid ? null
+    : overCents <= 0 ? 'Type the amount the other company paid'
+    : overCents > (run.totals.netCents ?? 0) ? 'More than these stipends'
+    : overNote.trim().length < 10 ? 'Say which company paid it and how it was settled (10+ characters)' : null
   const pay = useMutation({
     mutationFn: () => api.post(`/hr/interns/payroll/runs/${run.id}/paid`, {
       method, paidOn, ...(method !== 'cash' && bankAccountId && { bankAccountId }), ...(method !== 'cash' && { reference: reference.trim() }), ...paymentClassificationBody(cls),
+      ...(overCents > 0 && { takenOverCents: overCents, takenOverNote: overNote.trim() }),
     }),
     onSuccess: () => { onPaid(); onClose() },
     onError: (e) => setErr(apiErrors(e).message),
   })
   return (
     <Modal title={`Pay stipends — ${monthLabel(run.period)}`} onClose={onClose}>
-      <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); if (!pay.isPending && !clsError && !needsRef && paidOn) pay.mutate() }}>
+      <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); if (!pay.isPending && !clsError && !overError && !needsRef && paidOn) pay.mutate() }}>
         <p className="text-sm font-bold text-white/85">Net payable {fmtPkr(run.totals.netCents ?? 0)} to {run.totals.interns ?? 0} intern{run.totals.interns === 1 ? '' : 's'}</p>
         <label className="block">
           <span className="block text-[11px] font-bold uppercase tracking-wider text-white/55 mb-1">Paid by</span>
@@ -331,11 +340,35 @@ function PayModal({ run, onClose, onPaid }: { run: StipendRunView; onClose: () =
           <span className="block text-[11px] font-bold uppercase tracking-wider text-white/55 mb-1">Paid on</span>
           <input type="date" className={inp} value={paidOn} max={localDate()} onChange={(e) => setPaidOn(e.target.value)} />
         </label>
+        <div className="rounded-lg border border-white/10 p-3 space-y-2">
+          <label className="flex items-start gap-2 text-sm text-white/80">
+            <input type="checkbox" className="mt-1" style={{ accentColor: 'var(--erp-accent)' }} checked={otherPaid} onChange={(e) => setOtherPaid(e.target.checked)} />
+            <span>Another company paid part of this from its own bank</span>
+          </label>
+          {otherPaid && (
+            <>
+              <p className="text-xs text-white/55">
+                Use this when a share of these stipends was moved to the other company (Inter-company → Settlement → &quot;Through an account&quot;) and it paid the interns itself.
+                Only the rest leaves this company&apos;s bank.
+              </p>
+              <label className="block">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-white/55 mb-1">Amount the other company paid (PKR)</span>
+                <input className={inp} inputMode="decimal" value={overRupees} onChange={(e) => setOverRupees(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 5000" />
+              </label>
+              <label className="block">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-white/55 mb-1">Which company, and how it was settled</span>
+                <input className={inp} value={overNote} maxLength={300} onChange={(e) => setOverNote(e.target.value)} placeholder="e.g. Flipd paid its 50% share from its own bank" />
+              </label>
+              {overError && <p role="alert" className="text-xs" style={{ color: 'var(--erp-danger)' }}>{overError}</p>}
+              {!overError && <p className="text-xs font-bold text-white/80">This company pays {fmtPkr((run.totals.netCents ?? 0) - overCents)}</p>}
+            </>
+          )}
+        </div>
         <PaymentClassificationFields value={cls} onChange={setCls} compact />
         <p className="text-[11px] text-white/50">Clears 2025 Stipends Payable, dated the day the money left. A closed month is refused. Nobody can pay a payroll that carries their own stipend.</p>
         <ErrorBox message={err} />
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className={btn} disabled={pay.isPending || !!clsError || needsRef || !paidOn} title={clsError ?? undefined}>{pay.isPending ? 'Saving…' : 'Confirm payment'}</button>
+          <button type="submit" className={btn} disabled={pay.isPending || !!clsError || !!overError || needsRef || !paidOn} title={clsError ?? overError ?? undefined}>{pay.isPending ? 'Saving…' : 'Confirm payment'}</button>
           <button type="button" className={btnGhost} onClick={onClose}>Cancel</button>
         </div>
       </form>
