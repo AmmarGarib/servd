@@ -271,7 +271,12 @@ describe('payroll: HR → finance → CEO', () => {
     expect((await call('hr', 'POST', `/hr/payroll/runs/${runA}/send-to-finance`)).statusCode).toBe(200)
     expect((await call('fin', 'POST', `/hr/payroll/runs/${runA}/finance-pass`, {})).statusCode).toBe(200)
     expect((await call('ceo', 'POST', `/hr/payroll/runs/${runA}/approve`)).statusCode).toBe(200)
-    expect((await call('ceo', 'POST', `/hr/payroll/runs/${runA}/lock`)).statusCode).toBe(200)
+    // Finance locks an approved run too (owner, 2026-12-03); HR never, another company's finance sees nothing.
+    expect((await call('hr', 'POST', `/hr/payroll/runs/${runA}/lock`)).statusCode).toBe(403)
+    expect((await call('finB', 'POST', `/hr/payroll/runs/${runA}/lock`)).statusCode).toBe(404)
+    const fl = await call('fin', 'POST', `/hr/payroll/runs/${runA}/lock`)
+    expect(fl.statusCode, fl.body).toBe(200)
+    expect(fl.json().status).toBe('locked')
     await prisma.hrPayrollRun.update({ where: { id: runA }, data: { paidAt: new Date() } })
     expect(code(await call('ceo', 'POST', `/hr/payroll/runs/${runA}/reopen`))).toBe('RUN_PAID')
     expect(code(await call('fin', 'POST', `/hr/payroll/runs/${runA}/reopen`))).toBe('RUN_PAID')

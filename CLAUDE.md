@@ -3507,6 +3507,7 @@ locked").** The SAME `POST /hr/payroll/runs/:id/reopen`: a `locked` run needs an
 the run (409 `RUN_COST_SPLIT` — reverse the split first). Back to draft, lock and approvals cleared, the live accrual
 reversed; audit `hr.payroll.reopen_locked`. Admin: "Reopen to edit" on a locked, unpaid run (CEO). Tests:
 `tests/payrollFinanceReview.test.ts`.
+**Finance locks an approved run too (owner, 2026-12-03: "Yes, give this option to Finance also").** `POST /hr/payroll/runs/:id/lock` admits role finance holding `accounting`, a member of the run's company (another company 404); same checks (`runBlocker`, approved only). Admin: "Lock" beside finance's "Reopen to edit".
 **Finance reopens a locked run too (owner, 2026-12-01: "Give this option to Finance … then it will go for approval to
 CEO").** Role finance holding `accounting`, a member of the run's company (another company 404), an APPROVED or LOCKED
 run (the owner's run was Approved, not Locked); same refusals (paid, cost split). Not an approval: the draft goes HR →

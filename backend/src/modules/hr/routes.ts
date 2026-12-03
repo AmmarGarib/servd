@@ -3275,7 +3275,13 @@ export async function hrRoutes(fastify: FastifyInstance) {
   // Lock: final. Loans show as recovered from here (payroll already treats an
   // installment on any other run as taken), and nothing changes after.
   fastify.post<{ Params: { id: string } }>('/payroll/runs/:id/lock', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
-    const { run, grant } = await payrollDecision(req, req.params.id, 'lock')
+    // Finance locks an APPROVED run too (owner, 2026-12-03: "Yes, give this option to Finance also"): role finance holding
+    // 'accounting', a member of the run's company (else 404). The lock moves no money — the CEO's approval booked it.
+    const su0 = req.staffUser!
+    const peek = su0.role === 'finance' ? await prisma.hrPayrollRun.findUnique({ where: { id: req.params.id } }) : null
+    const financeLock = !!peek && su0.memberTenantIds.includes(peek.tenantId)
+    if (financeLock) await requireModule('accounting')(req)
+    const { run, grant } = financeLock ? { run: peek!, grant: null } : await payrollDecision(req, req.params.id, 'lock')
     const blocker = await runBlocker(run.id)
     if (blocker) throw new AppError('RUN_INCOMPLETE', blocker, 409)
     // The approval booked the payroll; locking only posts it for a run approved before that rule (no-op otherwise):
@@ -3286,7 +3292,7 @@ export async function hrRoutes(fastify: FastifyInstance) {
       await postPayrollAccrual(tx, run.id, req.staffUser!.id)
     })
     await audit({ category: 'identity', action: 'hr.payroll.lock', entity: 'HrPayrollRun', entityId: run.id, userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: run.tenantId, after: { period: run.period } })
-    await auditPayrollDecision(req, run, grant, 'lock')
+    if (grant) await auditPayrollDecision(req, run, grant, 'lock')
     return prisma.hrPayrollRun.findUnique({ where: { id: run.id } })
   })
 

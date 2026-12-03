@@ -304,7 +304,10 @@ export default function PayrollRunPage() {
               <button className={btnGhost} disabled={act.isPending} onClick={() => { setErr(''); setReturning('approver-to-hr') }}>Return to HR</button>
             </>}
             {run.status === 'approved' && !isPayrollApprover && role === 'finance' && isFinanceReviewer && (
-              <button className={btnGhost} disabled={act.isPending} onClick={() => void ask('reopen')}>Reopen to edit</button>
+              <>
+                <button className={btnGhost} disabled={act.isPending} onClick={() => void ask('reopen')}>Reopen to edit</button>
+                <button className={btn} disabled={act.isPending} onClick={() => void ask('lock')}>Lock</button>
+              </>
             )}
             {run.status === 'approved' && isPayrollApprover && <>
               <button className={btnGhost} disabled={act.isPending} onClick={() => act.mutate('reopen')}>Reopen</button>
