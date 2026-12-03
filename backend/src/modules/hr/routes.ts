@@ -55,7 +55,7 @@ import { CASH_REQUEST_PAID_FROM } from './advanceLoan.js'
 import { REPORTS, buildReport, reportXlsx, resolver, type ReportQuery } from './reports.js'
 import {
   postPayrollAccrual, reversePayrollAccrual, postPayrollPayment, postLoanDisbursement, postFinalSettlementAccrual, postFinalSettlementPayment,
-  lockSettlement, FNF_ACCRUAL, FNF_PAYMENT, type PayrollPayFrom,
+  lockSettlement, FNF_ACCRUAL, FNF_PAYMENT, undoFinalSettlementPayment, type PayrollPayFrom,
 } from './ledger.js'
 import { reverseJournalEntry } from '../accounting/journal.js'
 import { applyAttendanceCorrection, flagMissingPunches, attendanceKeys } from './attendance.js'
@@ -1947,7 +1947,11 @@ export async function hrRoutes(fastify: FastifyInstance) {
       : rec.section === 'final_settlement' ? [FNF_ACCRUAL, `${FNF_ACCRUAL}.reversal`, FNF_PAYMENT] : []
     const postings = refs.length
       ? await prisma.journalEntry.findMany({
-        where: { tenantId: rec.tenantId, reference: { in: refs.map((r) => `${r}:${rec.id}`) } },
+        // A payment undone and made again carries a revision (`…payment:<id>@2`) — list every one and its reversal.
+        where: { tenantId: rec.tenantId, OR: [
+          { reference: { in: refs.map((r) => `${r}:${rec.id}`) } },
+          ...(rec.section === 'final_settlement' ? [{ reference: { startsWith: `${FNF_PAYMENT}:${rec.id}@` } }, { reference: { startsWith: `${FNF_PAYMENT}.reversal:${rec.id}` } }] : []),
+        ] },
         select: { id: true, reference: true, entryDate: true, description: true },
         orderBy: { createdAt: 'asc' },
       })
@@ -2763,6 +2767,23 @@ export async function hrRoutes(fastify: FastifyInstance) {
       category: 'identity', action: 'hr.final_settlement.paid', entity: 'HrRecord', entityId: rec.id,
       userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: rec.tenantId,
       after: { paidOn: d['_paidOn'], paidFrom: d['_paidFrom'], amountCents: d['_paidCents'] },
+    })
+    return updated
+  })
+
+  // POST /hr/final-settlement/:id/undo-paid {reason ≥10} — the CEO only (owner, 2026-12-03): a settlement marked paid
+  // by mistake (already paid before servd, wrong bank, wrong day). The payment entry is reversed on its own date and
+  // the settlement is unpaid again (hr/ledger.ts undoFinalSettlementPayment); the accrual stays. Another company 404.
+  fastify.post<{ Params: { id: string } }>('/final-settlement/:id/undo-paid', { preHandler: requireAuth('admin') }, async (req) => {
+    const body = z.object({ reason: z.string().trim().min(10).max(500) }).parse(req.body ?? {})
+    const rec = await prisma.hrRecord.findFirst({ where: { id: req.params.id, section: 'final_settlement', ...writeTenants(req) } })
+    if (!rec) throw new NotFoundError('Full & final settlement', req.params.id)
+    const before = (rec.data ?? {}) as Record<string, unknown>
+    const updated = await undoFinalSettlementPayment(rec.id, req.staffUser!.id, body.reason)
+    await audit({
+      category: 'identity', action: 'hr.final_settlement.paid_undone', entity: 'HrRecord', entityId: rec.id,
+      userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: rec.tenantId,
+      before: { paidOn: before['_paidOn'], paidFrom: before['_paidFrom'], amountCents: before['_paidCents'] }, after: { reason: body.reason },
     })
     return updated
   })

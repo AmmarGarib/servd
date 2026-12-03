@@ -324,7 +324,9 @@ export async function tagSettlementTx(tx: Tx, recId: string): Promise<{ mismatch
   const entries: Array<[string, Shares]> = []
   const officeCode = await companyWagesExpenseCode(tx, rec.tenantId)
   const codes = officeCode ? [...SETTLEMENT_TAG_CODES, officeCode] : SETTLEMENT_TAG_CODES
-  for (const ref of [`${FNF_ACCRUAL}:${recId}`, `${FNF_PAYMENT}:${recId}`]) {
+  const payRefs = (await tx.journalEntry.findMany({ where: { tenantId: rec.tenantId, reference: { startsWith: `${FNF_PAYMENT}:${recId}` } }, select: { reference: true } }))
+    .map((e) => e.reference).filter((r): r is string => !!r)
+  for (const ref of [`${FNF_ACCRUAL}:${recId}`, ...payRefs]) {
     const e = await tx.journalEntry.findFirst({ where: { tenantId: rec.tenantId, reference: ref }, select: { lines: { select: { type: true, amountCents: true, account: { select: { code: true } } } } } })
     if (!e) continue
     const m: Shares = new Map()
@@ -675,10 +677,12 @@ export async function postFinalSettlementPayment(
     if (net < 0) throw new AppError('FNF_UNBALANCED', 'This settlement accrued a negative wages payable', 409)
     let entryId: string | null = null
     if (net > 0) {
+      // A settlement whose payment was undone (undoFinalSettlementPayment) is paid again as revision `<id>@n`.
+      const before = await tx.journalEntry.count({ where: { tenantId: rec.tenantId, reference: { startsWith: `${FNF_PAYMENT}:${rec.id}` } } })
       const res = await postJournalEntry({
         tenantId: rec.tenantId,
         sourceType: FNF_PAYMENT,
-        sourceId: rec.id,
+        sourceId: before > 0 ? `${rec.id}@${before + 1}` : rec.id,
         description: 'Full & final settlement paid',
         entryDate: opts.paidOn,
         postedBy: paidBy,
@@ -705,5 +709,35 @@ export async function postFinalSettlementPayment(
         } as Prisma.InputJsonValue,
       },
     })
+  })
+}
+
+/**
+ * Undo "Mark paid" on a full & final (owner, 2026-12-03: one marked paid in servd had been paid months before —
+ * "it posted entry, how to void?"). The payment entry (Dr 2020 / Cr bank or cash) is reversed on ITS OWN date
+ * (closed books: the ledger's own rule refuses), the settlement goes back to approved-and-unpaid and keeps the undo in
+ * `_payUndone`. The accrual (what is owed) is untouched. Paying again posts revision `<id>@n`. 409 NOT_PAID.
+ */
+export async function undoFinalSettlementPayment(recId: string, actorId: string, reason: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockSettlement(tx, recId)
+    const rec = await tx.hrRecord.findUnique({ where: { id: recId } })
+    if (!rec || rec.section !== 'final_settlement') throw new AppError('NOT_FOUND', 'Full & final settlement not found', 404)
+    const d = { ...((rec.data ?? {}) as Record<string, unknown>) }
+    if (!d['_paidAt']) throw new AppError('NOT_PAID', 'This settlement is not marked paid', 409)
+    const entryId = typeof d['_paymentEntryId'] === 'string' ? d['_paymentEntryId'] : null
+    const entry = entryId
+      ? await tx.journalEntry.findFirst({ where: { id: entryId, tenantId: rec.tenantId }, select: { reference: true, entryDate: true } })
+      : await tx.journalEntry.findFirst({ where: { tenantId: rec.tenantId, reference: { startsWith: `${FNF_PAYMENT}:${rec.id}` } }, orderBy: { createdAt: 'desc' }, select: { reference: true, entryDate: true } })
+    let reversalEntryId: string | null = null
+    if (entry?.reference?.startsWith(`${FNF_PAYMENT}:`)) {
+      const res = await reverseJournalEntry(rec.tenantId, FNF_PAYMENT, entry.reference.slice(FNF_PAYMENT.length + 1), reason, { tx, postedBy: actorId, entryDate: entry.entryDate })
+      reversalEntryId = res.entryId
+    }
+    const undone = Array.isArray(d['_payUndone']) ? [...(d['_payUndone'] as unknown[])] : []
+    undone.push({ at: new Date().toISOString(), by: actorId, reason, paidOn: d['_paidOn'] ?? null, paidCents: d['_paidCents'] ?? null, paidFrom: d['_paidFrom'] ?? null, entryId, reversalEntryId })
+    for (const k of ['_paidAt', '_paidOn', '_paidBy', '_paidCents', '_paidFrom', '_paymentEntryId']) delete d[k]
+    d['_payUndone'] = undone
+    return tx.hrRecord.update({ where: { id: rec.id }, data: { data: d as Prisma.InputJsonValue } })
   })
 }

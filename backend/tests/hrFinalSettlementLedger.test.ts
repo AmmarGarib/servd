@@ -415,6 +415,34 @@ describe('a full & final is booked, paid and never pays a month twice', () => {
     expect(view.postings.map((p: { reference: string }) => p.reference.split(':')[0]).sort()).toEqual(['hr.final_settlement.accrual', 'hr.final_settlement.payment'])
   })
 
+  it('the CEO undoes a wrong "paid": the bank entry is reversed, it is unpaid again and can be paid again (owner, 2026-12-03)', async () => {
+    const bankBal = async () => { const ls = await prisma.journalLine.findMany({ where: { journalEntry: { tenantId: tenantA }, account: { code: codeA2 } }, select: { type: true, amountCents: true } }); return ls.reduce((a, l) => a + (l.type === 'debit' ? 1 : -1) * Number(l.amountCents), 0) }
+    const wpBal = async () => { const ls = await prisma.journalLine.findMany({ where: { journalEntry: { tenantId: tenantA }, account: { code: '2020' } }, select: { type: true, amountCents: true } }); return ls.reduce((a, l) => a + (l.type === 'credit' ? 1 : -1) * Number(l.amountCents), 0) }
+    const net = Number((await prisma.hrRecord.findUniqueOrThrow({ where: { id: fnf } })).data && ((await prisma.hrRecord.findUniqueOrThrow({ where: { id: fnf } })).data as Record<string, unknown>)['_paidCents'])
+    const [bank0, wp0] = [await bankBal(), await wpBal()]
+    // Another company 404; finance / management 403 (the CEO only); a short reason 400.
+    expect((await call('ceoB', 'POST', `/final-settlement/${fnf}/undo-paid`, { reason: 'Paid already in September' })).statusCode).toBe(404)
+    expect((await call('mgmt', 'POST', `/final-settlement/${fnf}/undo-paid`, { reason: 'Paid already in September' })).statusCode).toBe(403)
+    expect((await call('ceo', 'POST', `/final-settlement/${fnf}/undo-paid`, { reason: 'short' })).statusCode).toBe(400)
+    const u = await call('ceo', 'POST', `/final-settlement/${fnf}/undo-paid`, { reason: 'Paid already in September' })
+    expect(u.statusCode, u.body).toBe(200)
+    expect(u.json().data._paidAt).toBeUndefined()
+    expect(u.json().data._payUndone).toHaveLength(1)
+    expect(u.json().status).toBe('approved')
+    expect(await bankBal()).toBe(bank0 + net)
+    expect(await wpBal()).toBe(wp0 + net)
+    expect((await call('ceo', 'POST', `/final-settlement/${fnf}/undo-paid`, { reason: 'Paid already in September' })).statusCode).toBe(409)
+    // The accrual stands; it is on finance's to-pay list again and pays as a revision.
+    expect(await entry(tenantA, `hr.final_settlement.accrual:${fnf}`)).not.toBeNull()
+    const again = await call('mgmt', 'POST', `/final-settlement/${fnf}/paid`, { bankAccountId: bankA2 })
+    expect(again.statusCode, again.body).toBe(200)
+    expect(await entry(tenantA, `hr.final_settlement.payment:${fnf}@2`)).not.toBeNull()
+    expect(await bankBal()).toBe(bank0)
+    expect(await wpBal()).toBe(wp0)
+    const view = (await call('hr', 'GET', `/records/final_settlement/${fnf}`)).json()
+    expect(view.postings.length).toBe(4)
+  })
+
   it('refuses a settlement worked out before payroll moved, and reverses one cancelled', async () => {
     await prisma.hrEmployee.update({ where: { id: emps['Cash Cook']! }, data: { status: 'resigned', lastWorkingDay: D('2026-10-20') } })
     const oct = await prisma.hrPayrollRun.findFirstOrThrow({ where: { tenantId: tenantA, period: '2026-10' } })

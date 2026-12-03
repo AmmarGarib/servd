@@ -640,14 +640,14 @@ async function sourceDetails(db: Db, aggs: Array<{ id: string; tenantId: string;
   const hrRecordTypes = ['hr.final_settlement.payment', 'hr.loan.disbursement']
   if (hrRecordTypes.some((t) => of(t).length)) tasks.push((async () => {
     const recs = await db.hrRecord.findMany({
-      where: { id: { in: hrRecordTypes.flatMap(ids) } },
+      where: { id: { in: hrRecordTypes.flatMap(ids).map((i) => i.split('@')[0]!) } },
       select: { id: true, employee: { select: { fullName: true, employeeCode: true } } },
     })
     const m = new Map(recs.map((r) => [r.id, r]))
-    const tax = await accrualTax(db, of('hr.final_settlement.payment').map((x) => ({ ...x, accrual: `hr.final_settlement.accrual:${x.sourceId}` })))
+    const tax = await accrualTax(db, of('hr.final_settlement.payment').map((x) => ({ ...x, accrual: `hr.final_settlement.accrual:${x.sourceId.split('@')[0]}` })))
     for (const t of hrRecordTypes) {
       for (const x of of(t)) {
-        const r = m.get(x.sourceId)
+        const r = m.get(x.sourceId.split('@')[0]!)
         set(x.entryId, {
           payee: r?.employee?.fullName ?? undefined,
           voucherNumber: r?.employee?.employeeCode ? `${t === 'hr.loan.disbursement' ? 'LOAN' : 'F&F'} ${r.employee.employeeCode}` : undefined,

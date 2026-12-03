@@ -39,6 +39,7 @@ const KIND: Record<string, string> = {
   'hr.final_settlement.accrual': 'Booked to Wages Payable',
   'hr.final_settlement.accrual.reversal': 'Reversed (settlement cancelled)',
   'hr.final_settlement.payment': 'Payment',
+  'hr.final_settlement.payment.reversal': 'Payment undone',
 }
 
 export function RecordMoney({ record, onChanged }: { record: HrRecord; onChanged: () => void }) {
@@ -79,7 +80,7 @@ function MoneyPanel({ record, onChanged }: { record: HrRecord; onChanged: () => 
       {postings.length > 0 ? (
         <ul className="space-y-1">
           {postings.map((p) => {
-            const kind = p.reference.slice(0, p.reference.lastIndexOf(':'))
+            const kind = p.reference.startsWith('reverses:') ? 'hr.final_settlement.payment.reversal' : p.reference.slice(0, p.reference.lastIndexOf(':'))
             return (
               <li key={p.id} className="text-xs text-white/65">
                 {KIND[kind] ?? kind} · {day(p.entryDate)} · <span className="font-mono text-white/45 break-all">{p.reference}</span>
@@ -95,6 +96,40 @@ function MoneyPanel({ record, onChanged }: { record: HrRecord; onChanged: () => 
         </p>
       ) : null}
       {settlement && approved && !paidOn && <MarkSettlementPaid record={record} onChanged={onChanged} />}
+      {settlement && approved && paidOn && <UndoSettlementPaid record={record} onChanged={onChanged} />}
+    </div>
+  )
+}
+
+/** Undo a wrong "Mark paid" (owner, 2026-12-03) — the CEO only: the bank entry is reversed and it is unpaid again. */
+function UndoSettlementPaid({ record, onChanged }: { record: HrRecord; onChanged: () => void }) {
+  const qc = useQueryClient()
+  const isAdmin = useHrAccess().role === 'admin'
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [err, setErr] = useState('')
+  const undo = useMutation({
+    mutationFn: () => api.post(`/hr/final-settlement/${record.id}/undo-paid`, { reason: reason.trim() }),
+    onSuccess: () => { setErr(''); setOpen(false); setReason(''); void qc.invalidateQueries(); onChanged() },
+    onError: (e: Error) => setErr(e.message),
+  })
+  if (!isAdmin) return <p className="text-[11px] text-white/40">Marked paid by mistake? The CEO can undo it here.</p>
+  if (!open) return <button className={btnGhost} onClick={() => setOpen(true)}>Undo paid</button>
+  return (
+    <div className="space-y-2 pt-1">
+      <p className="text-xs text-white/65">
+        This reverses the payment entry (the money goes back into the bank or cash in the books, on the same date) and the settlement shows as not paid again.
+        What is owed to the person stays on Wages Payable until it is paid or corrected.
+      </p>
+      <label className="block">
+        <span className="block text-[11px] font-bold uppercase tracking-wider text-white/45 mb-1">Reason (at least 10 characters)</span>
+        <input className={inp} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Already paid in September, before servd" />
+      </label>
+      {err && <p className="text-xs text-s-red">{err}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button className={btn} disabled={reason.trim().length < 10 || undo.isPending} onClick={() => undo.mutate()}>{undo.isPending ? 'Undoing…' : 'Undo paid'}</button>
+        <button className={btnGhost} onClick={() => { setOpen(false); setErr('') }}>Cancel</button>
+      </div>
     </div>
   )
 }
