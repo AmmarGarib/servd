@@ -309,6 +309,12 @@ describe('stipend payroll', () => {
     expect(accrual!.entryDate.toISOString().slice(0, 10)).toBe('2026-10-31')
     expect(accrual!.lines.map((l) => [l.account.code, l.type, Number(l.amountCents)]).sort()).toEqual([['2025', 'credit', net], ['6038', 'debit', net]])
     for (const l of accrual!.lines) expect(l.account.tenantId).toBe(T.A)
+    // The stipend cost is split to other companies through the ONE cost split, on the run's booked entry (owner, 2026-12-03).
+    const { resolveSource } = await import('../src/modules/intercompany/costSplit')
+    const src = await resolveSource(prisma, { memberTenantIds: [T.A] }, { sourceEntryId: accrual!.id })
+    expect(src.splittable).toBe(true)
+    expect(src.lines.map((l) => [l.accountCode, l.amountCents])).toEqual([['6038', net]])
+    await expect(resolveSource(prisma, { memberTenantIds: [T.B] }, { sourceEntryId: accrual!.id })).rejects.toMatchObject({ statusCode: 404 })
     // Finance pays: a reference is needed for a bank transfer.
     expect(codeOf(await send('POST', 'fin', `/hr/interns/payroll/runs/${runId}/paid`, { method: 'bank_transfer' }))).toBe('PAYMENT_REFERENCE_REQUIRED')
     expect((await send('POST', 'hr', `/hr/interns/payroll/runs/${runId}/paid`, { method: 'cash' })).statusCode).toBe(403)

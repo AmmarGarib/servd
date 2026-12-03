@@ -251,6 +251,7 @@ export interface StipendRun {
   financeNote: string | null; financeReturnNote: string | null; financeReturnedAt: string | null
   ceoReturnNote: string | null; ceoReturnedAt: string | null
   paidAt: string | null; paidOn: string | null; paymentMethod: string | null; paymentReference: string | null
+  accrualEntryId?: string | null
   people?: Record<string, string | null>
 }
 export interface StipendRunView extends StipendRun { slips: StipendSlip[] }

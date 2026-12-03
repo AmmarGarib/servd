@@ -20,6 +20,7 @@ import {
 } from '../../../../../components/finance/PaymentClassificationFields'
 import { PayslipPdfButtons } from '../../../../../components/hr/SalaryBreakup'
 import { ActionDialog, Badge, ErrorBox, LoadState, Note } from '../../../../../components/hr/interns/ui'
+import { CostSplitDialog } from '@/components/finance/CostSplitDialog'
 import { useConfirm } from '@/components/ui/ConfirmDialog'
 import { ExportMenu } from '@/components/ui/ExportMenu'
 import { NumberField } from '@/components/ui/NumberField'
@@ -36,6 +37,7 @@ export default function InternPayrollRunPage() {
   const finance = role === 'finance' || ceo
   const [dialog, setDialog] = useState<Dialog>(null)
   const [paying, setPaying] = useState(false)
+  const [splitting, setSplitting] = useState(false)
   const [slipId, setSlipId] = useState<string | null>(null)
   const [err, setErr] = useState('')
   const [info, setInfo] = useState('')
@@ -133,6 +135,11 @@ export default function InternPayrollRunPage() {
               <button className={btnGhost} onClick={() => { setErr(''); setDialog('ceo-return-hr') }}>Return to HR</button>
             </>}
             {run.status === 'approved' && finance && <button className={btn} onClick={() => { setErr(''); setPaying(true) }}>Mark paid</button>}
+            {/* The stipend cost shared with other companies (owner, 2026-12-03) — the ONE cost split, on the run's booked entry. */}
+            {(run.status === 'approved' || run.status === 'paid') && run.accrualEntryId && (role === 'admin' || role === 'finance') && (
+              <button className={btnGhost} onClick={() => setSplitting(true)}
+                title="Move part of this stipend cost to other companies through inter-company charges">Split to companies</button>
+            )}
             {run.status === 'paid' && (
               <span className="text-xs font-bold text-success">Paid {shortDate(run.paidOn)} · {run.paymentMethod?.replace('_', ' ')}{run.paymentReference ? ` · ref ${run.paymentReference}` : ''}</span>
             )}
@@ -200,6 +207,7 @@ export default function InternPayrollRunPage() {
           onSubmit={(v) => post('return', { note: v['note'], to: dialog === 'ceo-return-finance' ? 'finance' : 'hr' })()} />
       )}
       {slip && run && <SlipModal slip={slip} period={run.period} draft={run.status === 'draft' && isHrAdmin} onClose={() => setSlipId(null)} onSaved={refresh} />}
+      {splitting && run?.accrualEntryId && <CostSplitDialog sourceEntryId={run.accrualEntryId} tenantId={run.tenantId} onClose={() => setSplitting(false)} />}
       {paying && run && <PayModal run={run} onClose={() => setPaying(false)} onPaid={refresh} />}
     </HrShell>
   )
