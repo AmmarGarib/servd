@@ -377,7 +377,13 @@ export type PayrollPayFrom =
 
 const isCashPaid = (method: unknown) => method === 'cash'
 
-export async function postPayrollPayment(runId: string, paidBy: string, from: PayrollPayFrom, paidOn: Date = pktToday(), classification: ClassificationInput | null = null) {
+/**
+ * `takenOver` (owner, 2026-12-03: a cost split's share of the wages was moved to the other company's Wages Payable by
+ * a settlement "through an account", and that company paid those staff from its own bank): the part of this run's
+ * Wages Payable this company does NOT pay. It comes off the bank part — the payment entry debits 2020 and credits the
+ * bank for the rest only — and is kept on the run (`totals.payment.takenOver`). Never more than the bank part.
+ */
+export async function postPayrollPayment(runId: string, paidBy: string, from: PayrollPayFrom, paidOn: Date = pktToday(), classification: ClassificationInput | null = null, takenOver: { cents: number; note: string } | null = null) {
   return prisma.$transaction(async (tx) => {
     // The payment date is the run's paid date: the entry lands in the month
     // the money actually left (a payment recorded late is dated when it was
@@ -416,7 +422,9 @@ export async function postPayrollPayment(runId: string, paidBy: string, from: Pa
       }
     }
     // The bank takes the rest of the accrual, so the two always add up to it.
-    const bankCents = net - cashCents
+    const overCents = takenOver?.cents ?? 0
+    const bankCents = net - cashCents - overCents
+    if (overCents > 0 && bankCents < 0) throw new AppError('TAKEN_OVER_TOO_MUCH', `Another company cannot have paid more than this payroll's bank part (${fmtPkrCents(net - cashCents)})`, 422)
     if (bankCents < 0) throw new AppError('PAYROLL_UNBALANCED', `Payroll ${run.period}: the cash payslips come to more than was accrued — reopen and recalculate it`, 409)
 
     if (from.mode === 'all' && from.method === 'cash' && from.bankAccountId) {
@@ -430,10 +438,11 @@ export async function postPayrollPayment(runId: string, paidBy: string, from: Pa
       : null
 
     let entryId: string | null = null
-    if (net > 0) {
-      const lines: JournalLineInput[] = [{ accountCode: ACCT.WAGES_PAYABLE, type: 'debit', amountCents: net, memo: 'Wages paid (net)' }]
+    const payNet = net - overCents
+    if (payNet > 0) {
+      const lines: JournalLineInput[] = [{ accountCode: ACCT.WAGES_PAYABLE, type: 'debit', amountCents: payNet, memo: 'Wages paid (net)' }]
       if (bank && bank.code === cashCode) {
-        lines.push({ accountCode: cashCode, type: 'credit', amountCents: net, memo: `Paid to ${cashStaff + bankStaff} staff` })
+        lines.push({ accountCode: cashCode, type: 'credit', amountCents: payNet, memo: `Paid to ${cashStaff + bankStaff} staff` })
       } else {
         if (cashCents > 0) lines.push({ accountCode: cashCode, type: 'credit', amountCents: cashCents, memo: `Paid in cash — ${cashStaff} staff` })
         if (bankCents > 0) lines.push({ accountCode: bank!.code, type: 'credit', amountCents: bankCents, memo: `Bank transfer to staff — ${bankStaff} staff` })
@@ -458,6 +467,7 @@ export async function postPayrollPayment(runId: string, paidBy: string, from: Pa
       paidOn: paidOn.toISOString(), entryId,
       bank: { code: bank?.code ?? null, bankAccountId: bank?.bankAccountId ?? null, cents: bankCents, staff: bankStaff },
       cash: { code: cashCode, cents: cashCents, staff: cashStaff },
+      ...(overCents > 0 && { takenOver: { cents: overCents, note: takenOver!.note } }),
     }
     return tx.hrPayrollRun.update({
       where: { id: run.id },

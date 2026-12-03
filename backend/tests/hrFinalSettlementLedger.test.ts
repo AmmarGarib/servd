@@ -282,18 +282,26 @@ describe('payroll is paid from the right place, on the day it was paid', () => {
   })
 
   it('credits the safe for cash staff and the bank picked for bank and cheque staff, summing to the accrual', async () => {
-    const r = await call('mgmt', 'POST', `/payroll/runs/${aug}/paid`, { bankAccountId: bankA2, cashCode: '1010', paidOn: '2026-09-06' })
+    // Another company paid part from its own bank (owner, 2026-12-03): needs a note, never more than the bank part.
+    const noNote = await call('mgmt', 'POST', `/payroll/runs/${aug}/paid`, { bankAccountId: bankA2, cashCode: '1010', paidOn: '2026-09-06', takenOverCents: 10_000 })
+    expect(noNote.statusCode).toBe(422)
+    const tooMuch = await call('mgmt', 'POST', `/payroll/runs/${aug}/paid`, { bankAccountId: bankA2, cashCode: '1010', paidOn: '2026-09-06', takenOverCents: 2_000_000_000, takenOverNote: 'Other company paid its share' })
+    expect(tooMuch.statusCode).toBe(422)
+    expect(tooMuch.json().error.code).toBe('TAKEN_OVER_TOO_MUCH')
+    expect((await prisma.hrPayrollRun.findUniqueOrThrow({ where: { id: aug } })).paidAt).toBeNull()
+    const r = await call('mgmt', 'POST', `/payroll/runs/${aug}/paid`, { bankAccountId: bankA2, cashCode: '1010', paidOn: '2026-09-06', takenOverCents: 10_000, takenOverNote: 'Other company paid its share' })
     expect(r.statusCode, r.body).toBe(200)
     const slips = await prisma.hrPayslip.findMany({ where: { runId: aug }, include: { employee: { select: { fullName: true } } } })
     const net = (name: string) => slips.find((s) => s.employee.fullName === name)!.netCents
     const accrual = await entry(tenantA, `hr.payroll.accrual:${aug}`)
     const pay = await entry(tenantA, `hr.payroll.payment:${aug}`)
     expect(pay!.entryDate.toISOString()).toBe('2026-09-06T00:00:00.000Z')
-    expect(amt(pay!.lines, '2020', 'debit')).toBe(amt(accrual!.lines, '2020', 'credit'))
+    expect(amt(pay!.lines, '2020', 'debit')).toBe(amt(accrual!.lines, '2020', 'credit') - 10_000)
     expect(amt(pay!.lines, '1010', 'credit')).toBe(net('Cash Cook'))
-    expect(amt(pay!.lines, codeA2, 'credit')).toBe(net('Leaver') + net('Cheque Cook'))
+    expect(amt(pay!.lines, codeA2, 'credit')).toBe(net('Leaver') + net('Cheque Cook') - 10_000)
     expect(balanced(pay!.lines)).toBe(true)
-    const payment = (r.json().totals as Record<string, { cash: { staff: number }; bank: { staff: number } }>)['payment']!
+    const payment = (r.json().totals as Record<string, { cash: { staff: number }; bank: { staff: number }; takenOver?: { cents: number } }>)['payment']!
+    expect(payment.takenOver?.cents).toBe(10_000)
     expect(payment.cash.staff).toBe(1)
     expect(payment.bank.staff).toBe(2)
     // Paying twice: refused, one entry.

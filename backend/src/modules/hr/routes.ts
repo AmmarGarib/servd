@@ -3304,7 +3304,13 @@ export async function hrRoutes(fastify: FastifyInstance) {
       bankAccountId: z.string().min(1).max(64).nullable().optional(),
       cashCode: z.literal('1010').optional(),
       paidOn: z.string().optional(),
+      // The part another company paid from its own bank (hr/ledger.ts postPayrollPayment `takenOver`).
+      takenOverCents: z.number().int().min(0).max(2_000_000_000).optional(),
+      takenOverNote: z.string().trim().max(300).optional(),
     }).parse(req.body ?? {})
+    if ((body.takenOverCents ?? 0) > 0 && (body.takenOverNote ?? '').length < 10) {
+      throw new AppError('NOTE_REQUIRED', 'Say which company paid that part and how it was settled (at least 10 characters)', 422)
+    }
     const run = await prisma.hrPayrollRun.findFirst({ where: { id: req.params.id, ...writeTenants(req) } })
     if (!run) throw new NotFoundError('Payroll', req.params.id)
     // Separation of duties (owner, 2026-10-16): nobody pays a payroll run
@@ -3316,7 +3322,7 @@ export async function hrRoutes(fastify: FastifyInstance) {
     const from: PayrollPayFrom = body.from && body.cashCode === undefined && body.bankAccountId === undefined
       ? { mode: 'all', method: body.from }
       : { mode: 'split', bankAccountId: body.bankAccountId ?? null, cashCode: body.cashCode }
-    const paid = await postPayrollPayment(run.id, req.staffUser!.id, from, paidOn, classificationOf(req.body))
+    const paid = await postPayrollPayment(run.id, req.staffUser!.id, from, paidOn, classificationOf(req.body), (body.takenOverCents ?? 0) > 0 ? { cents: body.takenOverCents!, note: body.takenOverNote! } : null)
     await audit({
       category: 'identity', action: 'hr.payroll.paid', entity: 'HrPayrollRun', entityId: run.id, userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: run.tenantId,
       after: { period: run.period, paidOn: paidOn.toISOString(), payment: ((paid.totals ?? {}) as Record<string, unknown>)['payment'] ?? null, ...(body.from && { from: body.from }) },

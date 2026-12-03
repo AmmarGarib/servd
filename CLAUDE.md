@@ -2394,6 +2394,13 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   `NOT_FINANCE_CHECKED`) → `finance_review` or `draft`, note on `ceoReturnNote` (cleared on the next send / pass);
   inbox "Return to finance" / "Return to HR". Every approval type now has Return or Reject. Tests:
   `tests/payrollFinanceReview.test.ts`.
+- **A payroll run paid partly by another company (owner, 2026-12-03: Flipd's split share was moved to Flipd's Wages
+  Payable by an account settlement and paid from Flipd's bank; the GS Foods payslips kept saying "Payable").** A payslip
+  reads PAID only from its run's `paidAt` (`POST /hr/payroll/runs/:id/paid`, locked runs). That route takes
+  `takenOverCents` + `takenOverNote` (≥10 — 422 `NOTE_REQUIRED`): the part this company does NOT pay comes off the bank
+  part (422 `TAKEN_OVER_TOO_MUCH`), so the payment entry is Dr 2020 / Cr bank for the rest only
+  (`hr/ledger.ts postPayrollPayment takenOver`; kept on `totals.payment.takenOver`). Admin: "Another company paid part of
+  this from its own bank" on Pay wages. Tests: `tests/hrFinalSettlementLedger.test.ts`.
 - **Undo a wrong "paid" on a full & final (owner, 2026-12-03: one paid before servd was marked paid — "how to void?").**
   `POST /hr/final-settlement/:id/undo-paid {reason ≥10}` — the CEO, or finance holding `accounting` (owner, 2026-12-03:
   "Give this option to Finance also": at once, the CEO(s) get a bell; never its own settlement — 403 `OWN_PAY_IN_RUN`;

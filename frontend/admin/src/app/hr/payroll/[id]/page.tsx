@@ -49,6 +49,7 @@ interface RunPayment {
   paidOn: string
   bank: { code: string | null; bankAccountId: string | null; cents: number; staff: number }
   cash: { code: string; cents: number; staff: number }
+  takenOver?: { cents: number; note: string }
 }
 interface Detail {
   run: {
@@ -321,7 +322,7 @@ export default function PayrollRunPage() {
             )}
             {run.paidAt && (
               <span className="text-xs text-success font-bold self-center">
-                Paid {day(payment?.paidOn ?? run.paidAt)}{payment ? ` — ${splitLine(payment.bank.cents, payment.bank.staff, payment.cash.cents, payment.cash.staff)}` : ''}
+                Paid {day(payment?.paidOn ?? run.paidAt)}{payment ? ` — ${splitLine(payment.bank.cents, payment.bank.staff, payment.cash.cents, payment.cash.staff)}` : ''}{payment?.takenOver ? ` · ${rs(payment.takenOver.cents)} paid by another company (${payment.takenOver.note})` : ''}
               </span>
             )}
             {run.paidAt && run.paymentClassification && <span className="self-center"><ClassificationChip value={run.paymentClassification} /></span>}
@@ -471,10 +472,20 @@ function PayRunModal({ runId, tenantId, period, slips, onClose }: { runId: strin
   const cash = slips.filter(isCashSlip)
   const bank = slips.filter((s) => !isCashSlip(s))
   const sum = (xs: Slip[]) => xs.reduce((a, s) => a + Math.max(0, s.netCents), 0)
+  // The part another company paid from its own bank (a cost split's share settled through accounts — 2026-12-03).
+  const [otherPaid, setOtherPaid] = useState(false)
+  const [overRupees, setOverRupees] = useState('')
+  const [overNote, setOverNote] = useState('')
+  const overCents = otherPaid ? Math.max(0, Math.round((Number(overRupees) || 0) * 100)) : 0
+  const overError = !otherPaid ? null
+    : overCents <= 0 ? 'Type the amount the other company paid'
+    : overCents > sum(bank) ? 'More than the bank part of this payroll'
+    : overNote.trim().length < 10 ? 'Say which company paid it and how it was settled (10+ characters)' : null
   const pay = useMutation({
     mutationFn: () => api.post(`/hr/payroll/runs/${runId}/paid`, {
       ...(bank.length > 0 && bankAccountId && { bankAccountId }),
       cashCode, paidOn,
+      ...(overCents > 0 && { takenOverCents: overCents, takenOverNote: overNote.trim() }),
       ...paymentClassificationBody(cls),
     }),
     onSuccess: () => { void qc.invalidateQueries(); onClose() },
@@ -496,11 +507,37 @@ function PayRunModal({ runId, tenantId, period, slips, onClose }: { runId: strin
           <span className="block text-[11px] font-bold uppercase tracking-wider text-white/45 mb-1">Paid on</span>
           <input type="date" className={inp} value={paidOn} max={localDate()} onChange={(e) => setPaidOn(e.target.value)} />
         </label>
+        {bank.length > 0 && (
+          <div className="rounded-lg border border-white/10 p-3 space-y-2">
+            <label className="flex items-start gap-2 text-sm text-white/80">
+              <input type="checkbox" className="mt-1" style={{ accentColor: 'var(--erp-accent)' }} checked={otherPaid} onChange={(e) => setOtherPaid(e.target.checked)} />
+              <span>Another company paid part of this from its own bank</span>
+            </label>
+            {otherPaid && (
+              <>
+                <p className="text-xs text-white/55">
+                  Use this when a share of these wages was moved to the other company (Inter-company → Settlement → &quot;Through an account&quot;) and it paid those staff itself.
+                  Only the rest leaves this company&apos;s bank.
+                </p>
+                <label className="block">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-white/45 mb-1">Amount the other company paid (PKR)</span>
+                  <input className={inp} inputMode="decimal" value={overRupees} onChange={(e) => setOverRupees(e.target.value.replace(/[^0-9.]/g, ''))} placeholder="e.g. 230000" />
+                </label>
+                <label className="block">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-white/45 mb-1">Which company, and how it was settled</span>
+                  <input className={inp} value={overNote} maxLength={300} onChange={(e) => setOverNote(e.target.value)} placeholder="e.g. Flipd paid its 50% share from its own bank" />
+                </label>
+                {overCents > 0 && overCents <= sum(bank) && <p className="text-xs font-bold text-white/80">This company&apos;s bank pays {rs(sum(bank) - overCents)}.</p>}
+                {overError && <p className="text-xs text-s-amber">{overError}</p>}
+              </>
+            )}
+          </div>
+        )}
         <PaymentClassificationFields value={cls} onChange={setCls} compact />
         <p className="text-[11px] text-white/40">Clears Wages Payable for this month, dated the day the money left. A closed month is refused.</p>
         {err && <p className="text-xs text-s-red">{err}</p>}
         <div className="flex flex-wrap gap-2">
-          <button className={btn} disabled={pay.isPending || !paidOn || !!clsError} title={clsError ?? undefined} onClick={() => pay.mutate()}>{pay.isPending ? 'Saving…' : 'Confirm payment'}</button>
+          <button className={btn} disabled={pay.isPending || !paidOn || !!clsError || !!overError} title={clsError ?? overError ?? undefined} onClick={() => pay.mutate()}>{pay.isPending ? 'Saving…' : 'Confirm payment'}</button>
           <button className={btnGhost} onClick={onClose}>Cancel</button>
         </div>
       </div>
