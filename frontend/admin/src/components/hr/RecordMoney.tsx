@@ -101,10 +101,10 @@ function MoneyPanel({ record, onChanged }: { record: HrRecord; onChanged: () => 
   )
 }
 
-/** Undo a wrong "Mark paid" (owner, 2026-12-03) — the CEO only: the bank entry is reversed and it is unpaid again. */
-function UndoSettlementPaid({ record, onChanged }: { record: HrRecord; onChanged: () => void }) {
+/** Undo a wrong "Mark paid" (owner, 2026-12-03) — the CEO or finance: the bank entry is reversed and it is unpaid again. */
+export function UndoSettlementPaid({ record, onChanged }: { record: HrRecord; onChanged: () => void }) {
   const qc = useQueryClient()
-  const isAdmin = useHrAccess().role === 'admin'
+  const isAdmin = ['admin', 'finance'].includes(useHrAccess().role)
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [err, setErr] = useState('')
@@ -113,7 +113,7 @@ function UndoSettlementPaid({ record, onChanged }: { record: HrRecord; onChanged
     onSuccess: () => { setErr(''); setOpen(false); setReason(''); void qc.invalidateQueries(); onChanged() },
     onError: (e: Error) => setErr(e.message),
   })
-  if (!isAdmin) return <p className="text-[11px] text-white/40">Marked paid by mistake? The CEO can undo it here.</p>
+  if (!isAdmin) return <p className="text-[11px] text-white/40">Marked paid by mistake? The CEO or finance can undo it here.</p>
   if (!open) return <button className={btnGhost} onClick={() => setOpen(true)}>Undo paid</button>
   return (
     <div className="space-y-2 pt-1">

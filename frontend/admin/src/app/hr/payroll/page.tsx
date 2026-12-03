@@ -9,7 +9,7 @@ import { useRouter } from 'next/navigation'
 import { api } from '../../../lib/api'
 import { card, btn, btnGhost, rs, human, STATUS_COLOR, type HrRecord } from '../../../lib/hr'
 import { HrShell, useHrAccess } from '../../../components/hr/HrShell'
-import { MarkSettlementPaid } from '../../../components/hr/RecordMoney'
+import { MarkSettlementPaid, UndoSettlementPaid } from '../../../components/hr/RecordMoney'
 import { Select } from '@/components/ui/Select'
 import { CompactEmptyState } from '../../../components/ui/CompactEmptyState'
 
@@ -104,6 +104,12 @@ function SettlementsToPay() {
     enabled: isPayrollPayer,
     retry: false,
   })
+  const { data: paid = [] } = useQuery({
+    queryKey: ['hr-fnf-to-pay', 'paid'],
+    queryFn: () => api.get<SettlementToPay[]>('/hr/final-settlement/to-pay?paid=1'),
+    enabled: isPayrollPayer,
+    retry: false,
+  })
   const backfill = useMutation({
     mutationFn: () => api.post<{ posted: string[]; alreadyPosted: number; failed: Array<{ employee: string | null; reason: string }> }>('/hr/final-settlement/post-unposted', {}),
     onSuccess: (r) => {
@@ -134,6 +140,23 @@ function SettlementsToPay() {
             : <MarkSettlementPaid record={r} onChanged={() => void qc.invalidateQueries({ queryKey: ['hr-fnf-to-pay'] })} />}
         </div>
       ))}
+      {paid.length > 0 && (
+        <div className="border-t border-white/[0.05] pt-3 space-y-2">
+          <p className="text-[11px] font-black uppercase tracking-wider text-white/40">Paid in the last 90 days</p>
+          {paid.map((r) => (
+            <div key={r.id} className="space-y-1.5">
+              <p className="text-sm text-white/80 break-words">
+                <strong className="text-white/90">{r.employee ? `${r.employee.fullName} (${r.employee.employeeCode})` : 'Settlement'}</strong>
+                {' '}· paid {rs(typeof r.data['_paidCents'] === 'number' ? r.data['_paidCents'] : r.amountCents)}
+                {typeof r.data['_paidOn'] === 'string' ? ` on ${r.data['_paidOn'].slice(0, 10)}` : ''}
+              </p>
+              {r.ownPay
+                ? <p className="text-[11px] text-white/40">This is your own settlement — someone else undoes it.</p>
+                : <UndoSettlementPaid record={r} onChanged={() => void qc.invalidateQueries({ queryKey: ['hr-fnf-to-pay'] })} />}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

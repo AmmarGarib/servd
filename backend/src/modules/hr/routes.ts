@@ -2771,19 +2771,37 @@ export async function hrRoutes(fastify: FastifyInstance) {
     return updated
   })
 
-  // POST /hr/final-settlement/:id/undo-paid {reason ≥10} — the CEO only (owner, 2026-12-03): a settlement marked paid
+  // POST /hr/final-settlement/:id/undo-paid {reason ≥10} — the CEO, or finance holding accounting (owner, 2026-12-03): a settlement marked paid
   // by mistake (already paid before servd, wrong bank, wrong day). The payment entry is reversed on its own date and
   // the settlement is unpaid again (hr/ledger.ts undoFinalSettlementPayment); the accrual stays. Another company 404.
-  fastify.post<{ Params: { id: string } }>('/final-settlement/:id/undo-paid', { preHandler: requireAuth('admin') }, async (req) => {
+  fastify.post<{ Params: { id: string } }>('/final-settlement/:id/undo-paid', { preHandler: [requireAuth('admin', 'finance'), financeNeedsAccounting] }, async (req) => {
     const body = z.object({ reason: z.string().trim().min(10).max(500) }).parse(req.body ?? {})
     const rec = await prisma.hrRecord.findFirst({ where: { id: req.params.id, section: 'final_settlement', ...writeTenants(req) } })
     if (!rec) throw new NotFoundError('Full & final settlement', req.params.id)
+    // Finance too (owner, 2026-12-03: "Give this option to Finance also") — at once, the CEO(s) are told; never its own.
+    const byFinance = req.staffUser!.role !== 'admin'
+    if (byFinance && rec.employeeId && await prisma.hrEmployee.count({ where: { id: rec.employeeId, userId: req.staffUser!.id } })) {
+      throw new AppError('OWN_PAY_IN_RUN', 'This is your own settlement — someone else undoes its payment', 403)
+    }
     const before = (rec.data ?? {}) as Record<string, unknown>
     const updated = await undoFinalSettlementPayment(rec.id, req.staffUser!.id, body.reason)
+    if (byFinance) {
+      const by = req.staffUser!
+      queueStaffNotify(async () => {
+        const ceos = await ceosOf(rec.tenantId)
+        await notifyStaffMany(ceos.map((userId) => ({
+          userId, tenantId: rec.tenantId, kind: 'payroll.reopened' as const, severity: 'warning' as const,
+          title: 'Full & final payment undone by finance',
+          body: `${by.email} undid the "paid" on a full & final settlement: ${body.reason}. Its payment entry is reversed and it shows as not paid again.`,
+          link: `/hr/s/final_settlement`, entityType: 'HrRecord', entityId: rec.id, actorId: by.id,
+          dedupeKey: `fnf.paid_undone:${rec.id}:${Date.now()}`,
+        })))
+      })
+    }
     await audit({
       category: 'identity', action: 'hr.final_settlement.paid_undone', entity: 'HrRecord', entityId: rec.id,
       userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: rec.tenantId,
-      before: { paidOn: before['_paidOn'], paidFrom: before['_paidFrom'], amountCents: before['_paidCents'] }, after: { reason: body.reason },
+      before: { paidOn: before['_paidOn'], paidFrom: before['_paidFrom'], amountCents: before['_paidCents'] }, after: { reason: body.reason, actorRole: req.staffUser!.role },
     })
     return updated
   })
@@ -2803,8 +2821,13 @@ export async function hrRoutes(fastify: FastifyInstance) {
       take: 200,
     })
     const me = req.staffUser!.id
+    // ?paid=1 — the ones marked paid in the last 90 days instead, newest first (finance's "Undo paid", 2026-12-03).
+    const wantPaid = (req.query as { paid?: string } | undefined)?.paid === '1'
+    const since = Date.now() - 90 * 86_400_000
+    const paidAtOf = (r: { data: unknown }) => { const v = ((r.data ?? {}) as Record<string, unknown>)['_paidAt']; return typeof v === 'string' ? Date.parse(v) : NaN }
     return recs
-      .filter((r) => !((r.data ?? {}) as Record<string, unknown>)['_paidAt'])
+      .filter((r) => (wantPaid ? paidAtOf(r) >= since : !((r.data ?? {}) as Record<string, unknown>)['_paidAt']))
+      .sort((x, y) => (wantPaid ? paidAtOf(y) - paidAtOf(x) : 0))
       .map(({ employee, ...r }) => ({
         ...r,
         employee: employee ? { id: employee.id, fullName: employee.fullName, employeeCode: employee.employeeCode } : null,

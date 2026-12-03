@@ -2395,11 +2395,14 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   inbox "Return to finance" / "Return to HR". Every approval type now has Return or Reject. Tests:
   `tests/payrollFinanceReview.test.ts`.
 - **Undo a wrong "paid" on a full & final (owner, 2026-12-03: one paid before servd was marked paid — "how to void?").**
-  `POST /hr/final-settlement/:id/undo-paid {reason ≥10}` — the CEO only (another company 404; not paid 409 `NOT_PAID`).
+  `POST /hr/final-settlement/:id/undo-paid {reason ≥10}` — the CEO, or finance holding `accounting` (owner, 2026-12-03:
+  "Give this option to Finance also": at once, the CEO(s) get a bell; never its own settlement — 403 `OWN_PAY_IN_RUN`;
+  another company 404; not paid 409 `NOT_PAID`).
   `hr/ledger.ts undoFinalSettlementPayment`: the payment entry is reversed on its own date (closed books: the ledger's
   rule), `_paid*` cleared, the undo kept in `data._payUndone`; the accrual stays. Paying again posts revision
   `hr.final_settlement.payment:<id>@n` (tagging, the record's postings list and the payments register read revisions).
-  Audit `hr.final_settlement.paid_undone`. Admin: "Undo paid" on the settlement's "On the books" panel
+  Finance's door: `GET /hr/final-settlement/to-pay?paid=1` (paid in the last 90 days) on the Payroll page; the undo-paid
+  path is in the `staff_hr | accounting` gate rule. Audit `hr.final_settlement.paid_undone`. Admin: "Undo paid" on the settlement's "On the books" panel
   (`components/hr/RecordMoney.tsx`). Tests: `tests/hrFinalSettlementLedger.test.ts`.
 - **Tip pools: finance pays after the CEO's approval (owner, 2026-10-17).**
   Posting stays with the approvers (`APPROVERS` = CEO, co-owners) and records
