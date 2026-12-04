@@ -265,7 +265,8 @@ describe('transfers between A and B', () => {
     expect((await call(ceoAB, 'POST', '/transfers', { ...body, amountCents: 10_000, debtorAccountCode: '2020', creditorAccountCode: '1450', postNow: true })).json().error.code).toBe('ACCOUNT_CONTROLLED')
     expect((await call(ceoAB, 'POST', '/transfers', { ...body, amountCents: 30_001, debtorAccountCode: '2020', creditorAccountCode: '2020', postNow: true })).json().error.code).toBe('SETTLEMENT_OVER_BALANCE')
     // Finance prepares: nothing posts until the CEO approves.
-    const fin = await call(finAB, 'POST', '/transfers', { ...body, amountCents: 10_000, debtorAccountCode: '2020', creditorAccountCode: '2020' })
+    // A box typed as "code name" is read as its code (owner, 2026-12-04).
+    const fin = await call(finAB, 'POST', '/transfers', { ...body, amountCents: 10_000, debtorAccountCode: '2020 Wages Payable', creditorAccountCode: '2020 — Wages Payable' })
     expect(fin.statusCode, fin.body).toBe(201)
     expect(fin.json().status).toBe('submitted')
     const id = fin.json().id as string

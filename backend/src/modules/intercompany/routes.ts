@@ -81,6 +81,9 @@ import { notifyStaffMany, queueStaffNotify } from '../../lib/staffNotify.js'
 
 /** Who prepares a transfer: finance and the CEO. Only the CEO approves, posts at once, reverses, sets rates. */
 export const TRANSFER_PREPARERS = ['admin', 'finance'] as UserRole[]
+/** "2025 Stipends Payable" / "2025 — Stipends Payable" → "2025". */
+const leadingCode = (v: string): string => (/^[^\s—–]+/.exec(v)?.[0] ?? v).slice(0, 20)
+
 const STATUSES = ['submitted', 'posted', 'rejected', 'reversed'] as const
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const ISO_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
@@ -231,8 +234,10 @@ const createSchema = z.object({
   amountCents: zMoneyCents('The transfer', { sign: 'positive' }),
   entryDate: z.string().regex(ISO_DATE, 'YYYY-MM-DD'),
   memo: z.string().trim().min(3).max(300),
-  debtorAccountCode: z.string().trim().min(1).max(20).nullable().optional(),
-  creditorAccountCode: z.string().trim().min(1).max(20).nullable().optional(),
+  // The box takes a code; a typed "2025 Stipends Payable" is read as 2025 (owner, 2026-12-04: the name typed after the
+  // code was refused as "not an active account").
+  debtorAccountCode: z.string().trim().min(1).max(120).transform(leadingCode).nullable().optional(),
+  creditorAccountCode: z.string().trim().min(1).max(120).transform(leadingCode).nullable().optional(),
   conceptSplit: z.array(conceptShareSchema).max(100).nullable().optional(),
   // The old 'bank' (clients before 2026-10-14) is a bank transfer.
   method: z.preprocess((v) => (v === 'bank' ? 'bank_transfer' : v), z.enum(SETTLEMENT_METHODS).nullable().optional()),
