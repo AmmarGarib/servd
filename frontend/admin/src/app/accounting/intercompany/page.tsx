@@ -154,6 +154,8 @@ interface WriteOffPreview extends LegacyDiff {
 const TABS = [
   { key: 'balances', label: 'Balances' },
   { key: 'transfers', label: 'Transfers' },
+  // Owner, 2026-12-04: "It should show pending approvals tab here also" — the transfers still waiting for the CEO.
+  { key: 'pending', label: 'Pending approvals' },
   { key: 'splits', label: 'Cost splits' },
   { key: 'fleet', label: 'Shared fleet' },
   { key: 'tieout', label: 'Tie-out & legacy' },
@@ -265,6 +267,11 @@ export default function IntercompanyPage() {
   // even before its head office has ever charged it — keep the tab for them.
   const [deepLinked, setDeepLinked] = useState(false)
   const showHeadOffice = deepLinked || headOffices.length > 0 || reach.length > 0 || (hoRuns.data?.runs.length ?? 0) > 0
+  const pending = useQuery({
+    queryKey: ['ic', 'transfers', 'submitted'],
+    queryFn: () => api.get<{ items: Transfer[] }>('/accounting/intercompany/transfers?limit=200&status=submitted'),
+  })
+  const pendingCount = pending.data?.items.length ?? 0
   const visibleTabs = TABS.filter((t) => t.key !== 'recharges' || showHeadOffice)
   const activeCompany = useActiveCompany()
 
@@ -313,6 +320,7 @@ export default function IntercompanyPage() {
               style={tab === t.key ? { borderColor: 'var(--erp-accent)' } : undefined}
             >
               {t.label}
+              {t.key === 'pending' && pendingCount > 0 && <span className="s-badge-amber ml-1.5">{pendingCount}</span>}
             </button>
           ))}
         </div>
@@ -329,6 +337,9 @@ export default function IntercompanyPage() {
         )}
         {tab === 'transfers' && (
           <TransfersTab companies={companies.data ?? null} prefill={settlePrefill} clearPrefill={() => setSettlePrefill(null)} setMsg={setMsg} />
+        )}
+        {tab === 'pending' && (
+          <TransfersTab only="submitted" companies={companies.data ?? null} prefill={null} clearPrefill={() => undefined} setMsg={setMsg} />
         )}
         {tab === 'splits' && <SplitsTab />}
         {tab === 'fleet' && <FleetTab canDecide={can.decide} setMsg={setMsg} />}
@@ -491,14 +502,16 @@ function BalancesTab({ canPrepare, onSettle }: { canPrepare: boolean; onSettle: 
 
 // ─── Transfers ───────────────────────────────────────────────────────────────
 
-function TransfersTab({ companies, prefill, clearPrefill, setMsg }: {
+function TransfersTab({ companies, prefill, clearPrefill, setMsg, only }: {
+  /** The Pending approvals tab: only the transfers waiting for the CEO, no filter and no new-transfer form. */
+  only?: TransferStatus
   companies: Companies | null
   prefill: TransferPrefill | null
   clearPrefill: () => void
   setMsg: (m: Msg | null) => void
 }) {
   const qc = useQueryClient()
-  const [status, setStatus] = useState<'' | TransferStatus>('')
+  const [status, setStatus] = useState<'' | TransferStatus>(only ?? '')
   const [showForm, setShowForm] = useState(false)
   useEffect(() => { if (prefill) setShowForm(true) }, [prefill])
 
@@ -510,7 +523,8 @@ function TransfersTab({ companies, prefill, clearPrefill, setMsg }: {
 
   return (
     <section className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      {only && <p className="text-sm text-white/60">Transfers prepared and waiting for the CEO&apos;s approval. Nothing here is on the books yet.</p>}
+      <div className={only ? 'hidden' : 'flex flex-wrap items-end justify-between gap-3'}>
         <Field label="Show">
           <Select value={status} onChange={(e) => setStatus(e.target.value as '' | TransferStatus)} className="s-select">
             <option value="">All transfers</option>
@@ -540,7 +554,7 @@ function TransfersTab({ companies, prefill, clearPrefill, setMsg }: {
       ) : list.isLoading ? (
         <p className="s-card p-6 text-center text-sm text-white/40">Loading…</p>
       ) : (list.data?.items ?? []).length === 0 ? (
-        <p className="s-card p-6 text-center text-sm text-white/45">No transfers {status ? 'with this status' : 'yet'}.</p>
+        <p className="s-card p-6 text-center text-sm text-white/45">{only ? 'Nothing is waiting for approval.' : `No transfers ${status ? 'with this status' : 'yet'}.`}</p>
       ) : (
         <ul className="space-y-2">
           {list.data!.items.map((t) => (

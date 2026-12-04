@@ -1893,6 +1893,7 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   (422 `ACCOUNT_IS_MONEY`); both required (422 `ACCOUNT_REQUIRED`); reference optional; same balance limit
   (`SETTLEMENT_OVER_BALANCE`), finance prepares → the CEO approves, reversal as any transfer. Admin: Inter-company → New
   transfer → Settlement → Paid by "Through an account (no money moved)". Tests: `tests/intercompany.test.ts`.
+- **Inter-company has a "Pending approvals" tab (owner, 2026-12-04).** `accounting/intercompany/page.tsx`: the transfers still `submitted` (waiting for the CEO), with a count on the tab; the same list and Approve / Reject as Transfers filtered to that status — no new route. A settlement's account boxes read "2025 Stipends Payable" as code 2025 (`intercompany/routes.ts leadingCode`).
 - **Manual journals may post to a company's own Due from / Due to account (owner, 2026-12-04: "it should not restrict
   the entry when transferring amount from one account to another account of same company" — REPLACES "the pair accounts
   stay closed to manual journals").** `journal.ts assertControlledAccounts` admits source `manual` / `manual.*` on a
