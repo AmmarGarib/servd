@@ -127,4 +127,30 @@ describe('journals between companies', () => {
     expect(rev.statusCode, rev.body).toBeLessThan(300)
     expect((await prisma.intercompanyJournalDraft.findUniqueOrThrow({ where: { id: d.id } })).status).toBe('withdrawn')
   })
+  it('a manual journal may move the company\'s own Due-to account; the other company gets its side as a draft and books it (owner, 2026-12-04)', async () => {
+    const { ensurePairAccounts } = await import('../src/modules/intercompany/accounts.js')
+    const codes = await prisma.$transaction((tx) => ensurePairAccounts(tx, A, B))
+    const id = async (t: string, c: string) => (await prisma.account.findFirstOrThrow({ where: { tenantId: t, code: c } })).id
+    // Flipd (B): Dr Due to GS / Cr Stipends Payable — one account to another of the same company.
+    const r = await call('finB', 'POST', '/accounting/journal', {
+      description: 'Stipend share taken onto our own payable',
+      lines: [{ accountId: await id(B, codes.bDueTo), type: 'debit', amountCents: 500_000 }, { accountId: await id(B, '2025'), type: 'credit', amountCents: 500_000 }],
+    })
+    expect(r.statusCode, r.body).toBe(201)
+    await flushNotifications()
+    const d = await prisma.intercompanyJournalDraft.findFirstOrThrow({ where: { sourceEntryId: r.json().id } })
+    expect(d).toMatchObject({ tenantId: A, sourceTenantId: B, status: 'pending' })
+    const lines = d.lines as Array<{ accountId: string; accountCode: string | null; type: string; amountCents: number }>
+    expect(lines.find((l) => l.accountCode === codes.aDueFrom)).toMatchObject({ type: 'credit', amountCents: 500_000 })
+    expect(lines.find((l) => l.accountCode === '2025')).toMatchObject({ type: 'debit', amountCents: 500_000 })
+    // GS books its side by hand too — the pair agrees again; another company's finance cannot.
+    const body = { description: d.description, lines: lines.map((l) => ({ accountId: l.accountId, type: l.type, amountCents: l.amountCents })), mirrorDraftId: d.id }
+    expect([404, 422]).toContain((await call('finB', 'POST', '/accounting/journal', body)).statusCode)
+    const booked = await call('finA', 'POST', '/accounting/journal', body)
+    expect(booked.statusCode, booked.body).toBe(201)
+    const { sideBalances } = await import('../src/modules/intercompany/accounts.js')
+    expect((await sideBalances(prisma, B, A)).dueTo).toBe(-500_000)
+    expect((await sideBalances(prisma, A, B)).dueFrom).toBe(-500_000)
+  })
+
 })

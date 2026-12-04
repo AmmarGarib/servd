@@ -58,7 +58,7 @@ afterAll(async () => {
 })
 
 describe('inter-company accounts are controlled', () => {
-  it('a manual journal on a Due-from account is 422 INTERCOMPANY_ACCOUNT_CONTROLLED (route)', async () => {
+  it('a manual journal on a Due-from account posts (route)', async () => {
     const cash = (await prisma.account.findFirstOrThrow({ where: { tenantId: A, code: '1010' } })).id
     const r = await app.inject({
       method: 'POST', url: '/accounting/journal', headers: { authorization: token },
@@ -70,13 +70,13 @@ describe('inter-company accounts are controlled', () => {
         ],
       },
     })
-    expect(r.statusCode).toBe(422)
-    expect(r.json().error.code).toBe('INTERCOMPANY_ACCOUNT_CONTROLLED')
-    expect(await prisma.journalLine.count({ where: { accountId: dueFromId } })).toBe(0)
+    // Owner, 2026-12-04: a manual journal may post to the company's own inter-company account.
+    expect(r.statusCode, r.body).toBe(201)
+    expect(await prisma.journalLine.count({ where: { accountId: dueFromId } })).toBe(1)
   })
 
   it('the engine refuses any non-ic source on it, including a fixed-asset style override', async () => {
-    for (const sourceType of ['manual', 'bank.adjust', 'fixed_asset.depreciation']) {
+    for (const sourceType of ['bank.adjust', 'fixed_asset.depreciation', 'allocation.run']) {
       await expect(postJournalEntry({
         tenantId: A, sourceType, sourceId: 's1', description: 'x', controlledOverride: { reason: 'I really mean it, honestly' },
         lines: [

@@ -1893,6 +1893,15 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   (422 `ACCOUNT_IS_MONEY`); both required (422 `ACCOUNT_REQUIRED`); reference optional; same balance limit
   (`SETTLEMENT_OVER_BALANCE`), finance prepares → the CEO approves, reversal as any transfer. Admin: Inter-company → New
   transfer → Settlement → Paid by "Through an account (no money moved)". Tests: `tests/intercompany.test.ts`.
+- **Manual journals may post to a company's own Due from / Due to account (owner, 2026-12-04: "it should not restrict
+  the entry when transferring amount from one account to another account of same company" — REPLACES "the pair accounts
+  stay closed to manual journals").** `journal.ts assertControlledAccounts` admits source `manual` / `manual.*` on a
+  `controlledBy 'intercompany'` account (every other source still 422 `INTERCOMPANY_ACCOUNT_CONTROLLED`; head-office
+  `ho.` accounts unchanged); journal requests too (`assertNoControlledLines`). So the pair never drifts silently, a pair
+  account is LINKED BY ITSELF for the mirror drafts below (`mirrorDrafts.ts withPairLinks`: this company's "Due to X" ↔
+  X's "Due from <this company>"; a link typed on the chart wins): the other company gets the pre-filled draft of its
+  side and books or dismisses it. The "Through an account" settlement stays (both books in one step). Tests:
+  `tests/intercompanyJournalDrafts.test.ts`, `tests/controlledAccounts.test.ts`.
 - **Journals between companies (owner, 2026-11-12: "When i pass journal in GS which is related to Flipd, it should also
   appear in FLIPD to book same entry as receiving voucher with same details (editable)"; "It should not require CEO's
   approval, CEO should get a notification instead"; answer: EXTEND — a draft in the other company, the inter-company

@@ -622,7 +622,8 @@ export async function assertNoControlledLines(db: Db, tenantId: string, lines: r
     where: { tenantId, id: { in: [...new Set(lines.map((l) => l.accountId))] }, controlledBy: { not: null } },
     select: { code: true, name: true, controlledBy: true },
   })
-  const c = ctl[0]
+  // An inter-company Due-from / Due-to account takes manual journals (owner, 2026-12-04).
+  const c = ctl.find((x) => x.controlledBy !== 'intercompany')
   if (!c) return
   if (c.controlledBy === 'fixed_asset') {
     throw new AppError('REGISTER_CONTROLLED_ACCOUNT', `Account ${c.code} '${c.name}' is kept by the fixed-asset register — record this through Fixed assets or CapEx; only the CEO may post there by hand.`, 422)

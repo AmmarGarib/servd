@@ -133,13 +133,13 @@ describe('register-controlled accounts need the CEO\'s reason', () => {
 })
 
 describe('inter-company accounts and other companies', () => {
-  it('a JE to a Due-from account is 422 INTERCOMPANY_ACCOUNT_CONTROLLED, even with an override', async () => {
+  it('a JE to a Due-from account posts by hand', async () => {
     const res = await journal('ceo', [
       { accountId: dueFromB, type: 'debit', amountCents: 10_000 },
       { accountId: await acct(A, '1020'), type: 'credit', amountCents: 10_000 },
     ], { registerOverride: { reason: 'Trying to settle by hand here' } })
-    expect(res.statusCode).toBe(422)
-    expect(res.json().error.code).toBe('INTERCOMPANY_ACCOUNT_CONTROLLED')
+    // Owner, 2026-12-04: allowed by hand.
+    expect(res.statusCode, res.body).toBe(201)
   })
 
   it('another company\'s account is 422 ACCOUNT_NOT_IN_COMPANY; finance posts a manual journal (owner, 2026-10-16) but never a register override', async () => {

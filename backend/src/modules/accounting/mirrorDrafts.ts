@@ -71,7 +71,27 @@ async function tell(tenantId: string, who: 'finance_and_ceo' | 'ceo', row: Omit<
 }
 
 /** The other company's version of the source lines (see the contract). */
-async function mirrorLines(targetTenantId: string, src: Array<{ type: string; amountCents: number; memo: string | null; account: { code: string; relatedTenantId: string | null; relatedAccountCode: string | null } }>): Promise<MirrorLine[]> {
+type SrcAccount = { code: string; type?: string; controlledBy?: string | null; counterpartyTenantId?: string | null; relatedTenantId: string | null; relatedAccountCode: string | null }
+
+/**
+ * An inter-company pair account is linked by itself (owner, 2026-12-04: manual journals may post to Due from / Due to):
+ * this company's "Due to X" ↔ X's "Due from <this company>", and the other way round. A link typed on the chart wins.
+ */
+async function withPairLinks<T extends { account: SrcAccount }>(sourceTenantId: string, lines: T[]): Promise<T[]> {
+  const pairs = lines.filter((l) => !l.account.relatedTenantId && l.account.controlledBy === 'intercompany' && l.account.counterpartyTenantId && l.account.counterpartyTenantId !== sourceTenantId)
+  if (pairs.length === 0) return lines
+  const others = await serviceClient.account.findMany({
+    where: { tenantId: { in: [...new Set(pairs.map((l) => l.account.counterpartyTenantId!))] }, controlledBy: 'intercompany', counterpartyTenantId: sourceTenantId },
+    select: { tenantId: true, code: true, type: true },
+  })
+  return lines.map((l) => {
+    if (!pairs.includes(l)) return l
+    const twin = others.find((o) => o.tenantId === l.account.counterpartyTenantId && o.type === (l.account.type === 'asset' ? 'liability' : 'asset'))
+    return twin ? { ...l, account: { ...l.account, relatedTenantId: twin.tenantId, relatedAccountCode: twin.code } } : l
+  })
+}
+
+async function mirrorLines(targetTenantId: string, src: Array<{ type: string; amountCents: number; memo: string | null; account: SrcAccount }>): Promise<MirrorLine[]> {
   const codes = [...new Set(src.map((l) => (l.account.relatedTenantId === targetTenantId ? l.account.relatedAccountCode! : l.account.code)))]
   const accounts = await serviceClient.account.findMany({ where: { tenantId: targetTenantId, code: { in: codes } }, select: { id: true, code: true, name: true, isActive: true, controlledBy: true } })
   const byCode = new Map(accounts.map((a) => [a.code, a]))
@@ -96,10 +116,11 @@ export async function raiseMirrorDrafts(entryId: string, actorId?: string | null
     where: { id: entryId },
     select: {
       id: true, tenantId: true, reference: true, description: true, entryDate: true, voucherKind: true, voucherNo: true,
-      lines: { select: { type: true, amountCents: true, memo: true, account: { select: { code: true, relatedTenantId: true, relatedAccountCode: true } } } },
+      lines: { select: { type: true, amountCents: true, memo: true, account: { select: { code: true, type: true, controlledBy: true, counterpartyTenantId: true, relatedTenantId: true, relatedAccountCode: true } } } },
     },
   })
   if (!e?.tenantId || !(e.reference ?? '').startsWith('manual:')) return 0
+  e.lines = await withPairLinks(e.tenantId, e.lines)
   // An entry that booked another company's draft is that company's mirror — never sent back (no ping-pong).
   if (await serviceClient.intercompanyJournalDraft.findFirst({ where: { postedEntryId: e.id }, select: { id: true } })) return 0
   const targets = [...new Set(e.lines.map((l) => l.account.relatedTenantId).filter((t): t is string => !!t && t !== e.tenantId))]

@@ -330,10 +330,15 @@ function assertControlledAccounts(input: PostJournalEntryInput, accounts: Map<st
     if (!by) continue
     if (by === 'intercompany' || by === 'head_office') {
       if (input.sourceType.startsWith(CONTROLLED_PREFIX[by])) continue
+      // A manual journal (and its cancel / edit) may move a company's own Due-from / Due-to account (owner, 2026-12-04:
+      // "it should not restrict the entry when transferring amount from one account to another account of same
+      // company"). The other company gets a pre-filled draft of its side (accounting/mirrorDrafts.ts), so the pair can
+      // be brought back into agreement. Every other source stays refused.
+      if (by === 'intercompany' && (input.sourceType === 'manual' || input.sourceType.startsWith('manual.'))) continue
       throw new AppError(
         'INTERCOMPANY_ACCOUNT_CONTROLLED',
         by === 'intercompany'
-          ? `Account ${code} '${acc.name}' is an inter-company account — only inter-company transfers post to it. To clear what is owed without money moving, use Accounting → Inter-company → New transfer → Settlement → Paid by "Through an account".`
+          ? `Account ${code} '${acc.name}' is an inter-company account — only inter-company transfers and manual journals post to it.`
           : `Account ${code} '${acc.name}' is a head-office account — only head-office postings use it.`,
         422,
       )
