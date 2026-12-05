@@ -898,10 +898,15 @@ function PoChainPanel({ po }: { po: PurchaseOrder }) {
           <li key={st.label}
             className={`rounded-lg border px-2.5 py-1.5 text-xs ${st.current ? 'border-s-amber bg-s-amber-dim/40' : st.done ? 'border-s-border bg-accent-dim/40' : 'border-s-border bg-s-bg'}`}>
             <span className={`font-semibold ${st.done && !st.current ? 'text-success' : 'text-s-text'}`}>{st.label}</span>
-            <span className="block text-s-muted">{st.current ? (st.who ? `${st.who} · waiting` : 'Waiting') : st.done ? (st.who ?? 'Done') : '—'}</span>
+            <span className="block text-s-muted">{st.current && st.label === 'Raised' ? (st.who ? `${st.who} · draft, not sent yet` : 'Draft, not sent yet') : st.current ? (st.who ? `${st.who} · waiting` : 'Waiting') : st.done ? (st.who ?? 'Done') : '—'}</span>
           </li>
         ))}
       </ol>
+      {po.status === 'draft' && (
+        <p role="status" className="rounded-lg border border-s-amber bg-s-amber-dim/40 px-3 py-2 text-xs font-semibold text-s-text">
+          This order is still a draft. Nobody has been asked to approve it. Press Submit on its row to send it to the CEO.
+        </p>
+      )}
       <p className="text-xs text-s-muted">
         Raised {fmt(po.createdAt)}
         {approved && po.approvedAt ? ` · approved ${fmt(po.approvedAt)}` : ''}
