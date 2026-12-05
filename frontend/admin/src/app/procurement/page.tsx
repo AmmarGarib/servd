@@ -462,6 +462,8 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
   })
   const [cancelId, setCancelId] = useState<string | null>(null)
   const [cancelReason, setCancelReason] = useState('')
+  // A cancelled PO cannot be edited (owner, 2026-12-05): "Raise again" opens the New PO form filled from it.
+  const [copyOf, setCopyOf] = useState<(PurchaseOrder & { conceptId?: string | null }) | null>(null)
   // Approved ≠ sent: "Mark sent" records that the buyer sent it themselves.
   const [markSentId, setMarkSentId] = useState<string | null>(null)
   const [markSentChannel, setMarkSentChannel] = useState<'phone' | 'whatsapp' | 'in_person' | 'email'>('phone')
@@ -569,6 +571,24 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
             }),
           }}
           onClose={() => setEditId(null)} />
+      )}
+
+      {copyOf && (
+        <CreatePoForm key={`copy-${copyOf.id}`} qc={qc} title={`New purchase order — copied from ${copyOf.reference ?? 'the cancelled one'}`}
+          initial={{
+            supplierId: noSupplier(copyOf) ? '' : copyOf.supplierId,
+            tenantId: copyOf.supplier?.tenantId ?? undefined,
+            expectedDate: '',
+            notes: copyOf.notes ?? '',
+            conceptId: copyOf.conceptId ?? null,
+            buyerUserId: copyOf.buyerUserId ?? null,
+            payByCash: copyOf.payByCash !== false,
+            lines: (copyOf.lines ?? []).map((l) => {
+              const v = poLineShown(l)
+              return { inventoryItemId: l.inventoryItemId, quantityOrdered: String(v.qty), unitCostCents: String(v.rate / 100), notes: l.notes ?? '', unit: v.unit, ...(l.orderUnit && (l.orderUnitFactor ?? 0) > 0 ? { packSize: String(l.orderUnitFactor) } : {}) }
+            }),
+          }}
+          onClose={() => setCopyOf(null)} />
       )}
 
       {sentNotice && <p className="text-xs font-bold text-success">{sentNotice}</p>}
@@ -682,6 +702,14 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
           {detail.notes && <p className="text-xs text-s-muted">Notes: {detail.notes}</p>}
           {detail.rejectedReason && <p className="text-xs text-s-red">Rejected: {detail.rejectedReason}</p>}
           {detail.cancelReason && <p className="text-xs text-s-muted">Cancelled: {detail.cancelReason}</p>}
+          {detail.status === 'cancelled' && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-s-border bg-s-surface/40 px-3 py-2">
+              <p className="text-xs text-s-muted">A cancelled order cannot be changed. Raise it again with the same items, then correct the amounts.</p>
+              <Button type="button" onClick={() => { setCopyOf(detail as PurchaseOrder & { conceptId?: string | null }); setDetailId(null) }}>
+                Raise again as a new PO
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

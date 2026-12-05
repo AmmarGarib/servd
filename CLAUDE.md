@@ -4200,3 +4200,7 @@ shipping.
   the name is "Simmer" in text; only the wordmark logo stays lowercase.)
 - **Never use emoji as structural icons** in storefront UI. SVG or text
   labels only.
+- **A cancelled PO is raised again as a copy (owner, 2026-12-05: "asif cant update amount if its been canceled").** The
+  cancelled PO's detail has "Raise again as a new PO": the New PO form opens filled from it (company, supplier, buyer,
+  brand, route, lines in the unit and at the rate ordered) and saves through the normal create route as a NEW draft
+  with its own number; the cancelled one stays as it is. Frontend only (`app/procurement/page.tsx copyOf`).
