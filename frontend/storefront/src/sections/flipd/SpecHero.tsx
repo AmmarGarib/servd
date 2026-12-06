@@ -1,14 +1,21 @@
 'use client'
-// flipd.specHero — the build sheet. Ported from components/kinetic/FlipdSpecHero.tsx
-// (read that file's header for why the hero is a build sheet and how the
-// timings were tuned). The motion is code; every word, image and spec line is
-// a field.
+// flipd.specHero — the drop (owner, 2026-12-06: "thru the scroll the burger needs to appear, then go down with the
+// scroll and then when it reaches the bottom … it hits the ground, creates an impact and bounces all the elements and
+// puts them in closer than the original logo, more so to have it look like an assembled burger instead of logo").
 //
-// Mechanics: one tall section with a pinned child. useScrollProgress writes
-// --scroll-progress on the section and CSS does all the work off it, so
-// scrolling never re-renders React. Each part carries its own --t (0 before it
-// moves, 1 when seated) and the stage carries --fall and --hit for the drop.
+// Two clocks, on purpose:
+//   1. THE FALL follows the scroll. useScrollProgress writes --scroll-progress on the section and CSS moves the stage
+//      off it, so scrolling never re-renders React. The burger falls in its LOGO form: the parts spaced apart, as on
+//      the badge.
+//   2. THE LANDING runs on real time. A bounce tied to the scroll plays in slow motion for a slow scroller and
+//      backwards for anyone scrolling up, which never reads as weight. So the moment the fall reaches the ground
+//      (`past`, one re-render) the stage gets `is-landed` and keyframes take over: the stack slams shut, every part
+//      bounces on its own (the higher the part, the higher the hop), and it settles tighter than the logo — an
+//      assembled burger. Scrolling back above the line lifts it off again, spaced.
+//
+// The copy and the Order button are on screen from the first frame: a visitor never has to scroll to order.
 
+import type { CSSProperties } from 'react'
 import { useScrollProgress } from '../../components/kinetic/motionHooks'
 import { formatBrandName } from '../../lib/concept'
 import type { SectionProps } from '../types'
@@ -22,12 +29,9 @@ interface PartField {
 }
 
 /**
- * The bundled part drawings' own pixel sizes. Given to the <img> as
- * width/height so the browser reserves each slot before the file arrives —
- * without them the stage grew by ~77px as the parts loaded (layout shift). CSS
- * still sizes them (width 100%, height auto); the attributes only set the
- * ratio. An owner's upload is of unknown shape, so it gets a typical part's
- * ratio as a placeholder instead (`auto` = its real ratio once it has loaded).
+ * The bundled part drawings' own pixel sizes. Given to the <img> as width/height so the browser reserves each slot
+ * before the file arrives, and used to work out how tall the stack is (the fall is measured against it). An owner's
+ * upload is of unknown shape, so it gets a typical part's ratio.
  */
 const BUNDLED_PART_SIZE: Record<string, { width: number; height: number }> = {
   '/brand/parts/crown.png':   { width: 918,  height: 312 },
@@ -37,29 +41,18 @@ const BUNDLED_PART_SIZE: Record<string, { width: number; height: number }> = {
   '/brand/parts/heel.png':    { width: 894,  height: 186 },
 }
 const UPLOAD_PART_RATIO = 'auto 5 / 1'
+const UPLOAD_RATIO = 1 / 5
+const MAX_PARTS = 5
 
-/**
- * Per BUILD step (0 = the bottom part, built first): when the part starts to
- * fall, and how far above its slot it starts (× the drawing's width). Measured
- * against the real five-part stack — see FlipdSpecHero.tsx. Fewer parts use
- * the first N; the timeline after the build (drop, bounce, outro) is fixed.
- */
-const FIRE = [0.040, 0.145, 0.250, 0.355, 0.460]
-const DROP = [-0.75, -0.68, -0.61, -0.50, -0.34]
+/** Where on the scroll the burger meets the ground. The rest of the pinned scroll is the landing's own time. */
+const LAND = 0.74
+const FALL_FROM = 0.03
+/** The gap between parts while it falls (the logo's spacing) and how far they overlap once assembled, × the width. */
+const GAP = 0.085
+const TIGHT = 0.05
 
-const seat = (fire: number, rate = 6) =>
-  `max(0, min(1, (var(--scroll-progress, 0) - ${fire}) * ${rate}))`
-
-const pulse = (up: number, upRate: number, down: number, downRate: number) =>
-  `max(0, ${seat(up, upRate)} - ${seat(down, downRate)})`
-
-const hump = (from: number, to: number) => {
-  const r = `max(0, min(1, (var(--scroll-progress, 0) - ${from}) * ${(1 / (to - from)).toFixed(3)}))`
-  return `(4 * ${r} * (1 - ${r}))`
-}
-
-// The register marks struck at the moment of impact, as angles off the vertical.
-const TICKS = [-64, -38, -14, 14, 38, 64]
+// The impact marks struck off the ground line, as angles off the vertical.
+const TICKS = [-66, -42, -18, 18, 42, 66]
 
 function clampWidth(v: unknown): number {
   const n = typeof v === 'number' ? v : Number(v)
@@ -67,87 +60,82 @@ function clampWidth(v: unknown): number {
 }
 
 export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
-  const { ref, past } = useScrollProgress<HTMLElement>({ liveAt: 0.92 })
+  const { ref, past } = useScrollProgress<HTMLElement>({ liveAt: LAND })
 
   const brandName = formatBrandName(ctx.concept?.name ?? 'flipd')
   const mark = str(fields.mark).trim() || brandName
-  // The page's one h1. The wordmark is drawn art that fades out as the build
-  // starts (and is never shown with reduced motion), so it can't be the
-  // heading — this is the same title, as text, visually hidden.
+  // The page's one h1, as hidden text: the visible headline is display copy.
   const heading = fill(fields.headingText, ctx, brandName).trim() || mark
-  const ariaLabel = str(fields.ariaLabel).trim() || `${brandName} — how it is built`
+  const ariaLabel = str(fields.ariaLabel).trim() || `${brandName} burgers`
+  const headline = str(fields.headline).trim()
+  const tagline = str(fields.tagline).trim()
+  const eyebrow = str(fields.titleLeft).trim()
   const primary = link(fields.primary)
   const secondary = link(fields.secondary)
   const primaryTo = primary.text ? flipdHref(primary.href, ctx) : null
   const secondaryTo = secondary.text ? flipdHref(secondary.href, ctx) : null
 
-  const raw = list<PartField>(fields.parts).slice(0, FIRE.length)
+  const raw = list<PartField>(fields.parts).slice(0, MAX_PARTS)
   const n = raw.length
   const parts = raw.map((p, i) => {
-    const build = n - 1 - i   // laid out crown-first, built heel-first
+    const src = safeSrc(p.image)
+    const size = BUNDLED_PART_SIZE[src]
+    const w = clampWidth(p.width)
     return {
-      no: str(p.no),
-      name: str(p.name),
-      spec: str(p.spec),
-      src: safeSrc(p.image),
-      size: BUNDLED_PART_SIZE[safeSrc(p.image)],
-      w: clampWidth(p.width),
+      no: str(p.no), name: str(p.name), spec: str(p.spec), src, size, w,
       side: p.side === 'right' ? 'right' : 'left',
       flip: p.flip === true,
-      fire: FIRE[build]!,
-      drop: DROP[build]!,
+      j: n - 1 - i,   // 0 = the bottom part
+      h: w * (size ? size.height / size.width : UPLOAD_RATIO),   // its height × the stage width
     }
   })
-  const buildOrder = [...parts].reverse()
+  // The stack's height while it falls (spaced), × the stage width: the fall is "the room above it".
+  const stack = parts.reduce((s, p) => s + p.h, 0) + Math.max(0, n - 1) * (GAP - TIGHT)
 
-  const fall = seat(0.76, 15)
-  const b1 = hump(0.8267, 0.868)
-  const b2 = hump(0.868, 0.898)
-  const b3 = hump(0.898, 0.918)
-  const bounce = `calc(${b1} * 0.38 + ${b2} * 0.15 + ${b3} * 0.055)`
-  const stretch = `calc(${b1} * 0.55 + ${b2} * 0.3 + ${b3} * 0.12)`
-  const squash = `calc(${pulse(0.820, 150, 0.8267, 26)} + ${pulse(0.8635, 220, 0.868, 40)} * 0.45 + ${pulse(0.8955, 400, 0.898, 70)} * 0.18)`
-  const hit = pulse(0.820, 150, 0.8267, 26)
-  const built = seat(0.92, 12.5)
-  const markGone = seat(0.02, 16)
+  // 0 at the top, 1 on the ground. A touch of acceleration, but it still "goes down with the scroll".
+  const f = `max(0, min(1, (var(--scroll-progress, 0) - ${FALL_FROM}) * ${(1 / (LAND - FALL_FROM)).toFixed(4)}))`
 
   return (
     <div className="flipd-page">
       <section ref={ref} className="flipd-spec" aria-label={ariaLabel}>
         <h1 className="sr-only">{heading}</h1>
-        <div className="flipd-spec-pin">
+        <div className={`flipd-spec-pin${past ? ' is-landed' : ''}`}>
 
-          <div className="flipd-spec-title">
-            <span className="flipd-spec-titleno">{str(fields.titleLeft)}</span>
-            <span className="flipd-spec-titlerule" aria-hidden />
-            <span className="flipd-spec-titleno">{str(fields.titleRight)}</span>
+          <div className="flipd-spec-copy">
+            {eyebrow && <span className="flipd-eyebrow">{eyebrow}</span>}
+            {/* Display copy; the h1 above carries the page's name for readers and search. */}
+            {headline && <p className="flipd-spec-headline">{headline}</p>}
+            {tagline && <p className="flipd-spec-tagline">{tagline}</p>}
+            {(primaryTo || secondaryTo) && (
+              <div className="flipd-spec-cta">
+                {primaryTo && <FlipdLink to={primaryTo} className="flipd-btn">{primary.text}</FlipdLink>}
+                {secondaryTo && <FlipdLink to={secondaryTo} className="flipd-btn flipd-btn-ghost">{secondary.text}</FlipdLink>}
+              </div>
+            )}
           </div>
 
           <div className="flipd-spec-field">
             <div
               className="flipd-spec-stage"
               style={{
-                ['--fall' as string]: fall,
-                ['--hit' as string]: hit,
-                ['--bounce' as string]: bounce,
-                ['--stretch' as string]: stretch,
-                ['--squash' as string]: squash,
-              }}
+                ['--f' as string]: f,
+                ['--stack' as string]: stack.toFixed(4),
+                ['--gap' as string]: GAP,
+                ['--tight' as string]: TIGHT,
+              } as CSSProperties}
             >
               {parts.map((part, i) => (
                 <div
                   key={`${part.no}-${i}`}
                   className={`flipd-spec-part flipd-spec-part--${part.side}`}
                   style={{
-                    ['--t' as string]: seat(part.fire),
+                    ['--j' as string]: part.j,
                     ['--w' as string]: `${(part.w * 100).toFixed(1)}%`,
-                    ['--drop' as string]: part.drop,
                     // Upper layers paint over lower ones.
                     zIndex: parts.length - i,
-                  }}
+                  } as CSSProperties}
                 >
                   <div className="flipd-spec-callout" aria-hidden>
-                    <span className="flipd-spec-no">{part.no}</span>
                     <span className="flipd-spec-lead" />
                     <span className="flipd-spec-text">
                       <span className="flipd-spec-name">{part.name}</span>
@@ -155,12 +143,8 @@ export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
                     </span>
                   </div>
 
-                  {/* The flip lives here rather than on the part, so the callout
-                      beside it stays the right way up. */}
-                  <div
-                    className="flipd-spec-art"
-                    style={{ ['--flip' as string]: part.flip ? '180deg' : '0deg' }}
-                  >
+                  {/* The flip lives here rather than on the part, so the callout beside it stays the right way up. */}
+                  <div className="flipd-spec-art" style={{ ['--flip' as string]: part.flip ? '180deg' : '0deg' } as CSSProperties}>
                     {part.src && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -175,52 +159,26 @@ export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
                   </div>
                 </div>
               ))}
-
-              {/* Drawn art, not the heading (the h1 above carries the name),
-                  so it is not read out a second time. */}
-              <p className="flipd-spec-mark" style={{ ['--t' as string]: markGone }} aria-hidden="true">
-                {mark}
-              </p>
             </div>
 
-            <div className="flipd-spec-datum" style={{ ['--hit' as string]: hit }} aria-hidden>
-              <span className="flipd-spec-datumrule" />
+            <div className="flipd-spec-ground" style={{ ['--f' as string]: f } as CSSProperties} aria-hidden>
+              <span className="flipd-spec-shadow" />
+              <span className="flipd-spec-groundrule" />
               {TICKS.map((a) => (
-                <span key={a} className="flipd-spec-tick" style={{ ['--a' as string]: `${a}deg` }} />
+                <span key={a} className="flipd-spec-tick" style={{ ['--a' as string]: `${a}deg` } as CSSProperties} />
               ))}
             </div>
           </div>
 
-          {/* Hidden outright until the burger lands, not merely transparent. */}
-          <div
-            className="flipd-spec-outro"
-            style={{ ['--t' as string]: built, visibility: past ? 'visible' : 'hidden' }}
-          >
-            {str(fields.tagline) && <p className="flipd-spec-tagline">{str(fields.tagline)}</p>}
-            {(primaryTo || secondaryTo) && (
-              <div className="flipd-spec-cta">
-                {primaryTo && <FlipdLink to={primaryTo} className="flipd-btn">{primary.text}</FlipdLink>}
-                {secondaryTo && <FlipdLink to={secondaryTo} className="flipd-btn flipd-btn-ghost">{secondary.text}</FlipdLink>}
-              </div>
-            )}
-          </div>
-
-          {str(fields.hint) && (
-            <span className="flipd-spec-hint" style={{ ['--t' as string]: seat(0.02, 10) }} aria-hidden>
-              {str(fields.hint)}
-            </span>
-          )}
+          {str(fields.hint) && <span className="flipd-spec-hint" aria-hidden>{str(fields.hint)}</span>}
         </div>
       </section>
 
-      {/* The written build: the accessible copy of the diagram (the callouts
-          are aria-hidden), and the visible one on a phone. Desktop hides it. */}
+      {/* The written build: the accessible copy of the drawing (the callouts are aria-hidden). Never shown. */}
       <ol className="flipd-spec-list">
-        {buildOrder.map((p, i) => (
+        {[...parts].reverse().map((p, i) => (
           <li key={`${p.no}-${i}`}>
-            <span className="flipd-spec-no">{p.no}</span>
-            <span className="flipd-spec-name">{p.name}</span>
-            <span className="flipd-spec-sub">{p.spec}</span>
+            <span>{p.name}</span> <span>{p.spec}</span>
           </li>
         ))}
       </ol>

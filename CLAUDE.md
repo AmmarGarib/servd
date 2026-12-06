@@ -4204,3 +4204,15 @@ shipping.
   cancelled PO's detail has "Raise again as a new PO": the New PO form opens filled from it (company, supplier, buyer,
   brand, route, lines in the unit and at the rate ordered) and saves through the normal create route as a NEW draft
   with its own number; the cancelled one stays as it is. Frontend only (`app/procurement/page.tsx copyOf`).
+- **Flipd's home is customer-facing; the burger drops (owner, 2026-12-06: "the website isn't consumer facing, has random
+  facts from brand book … make spaces for product photography … the burger needs to appear, then go down with the
+  scroll … hits the ground, creates an impact and bounces all the elements and put them in closer than the original
+  logo").** Default `brand:flipd` = checker, `flipd.specHero`, `flipd.lineup`, `flipd.gallery`, `flipd.how`, visit,
+  other kitchens, sign-off; `flipd.mission` / `flipd.values` (the brand book's long reads) stay in the catalogue but are
+  off the default page. Hero (`sections/flipd/SpecHero.tsx`): headline + Order button on screen from the first frame;
+  TWO clocks — the FALL follows the scroll (`--scroll-progress` → `--f`, parts spaced like the badge), the LANDING is
+  real-time keyframes started by `.is-landed` (`useScrollProgress liveAt`): squash, each part bounces by its height
+  (`--j`), settles overlapped (`TIGHT`) as an assembled burger; scrolling back lifts it apart. Never tie the bounce to
+  the scroll again. `flipd.lineup` (`Showcase.tsx`, server) reads the LIVE menu (photo = the menu item's `imageUrl` or a
+  card upload; drinks left out by `skipCategories`); a frame with no photo is a designed tile (badge / caption), never
+  a grey box. Product photos go on the menu item (admin → Menu) or in Storefront → the section's fields.

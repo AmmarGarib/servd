@@ -3,6 +3,7 @@
 // sections come from ./lazy so each page loads only the ones it renders.
 import type { SectionComponent } from '../types'
 import { FlipdMenuSection } from './MenuSection'
+import { FlipdLineup, FlipdGallery, FlipdHow } from './Showcase'
 import {
   FlipdSpecHeroSection,
   FlipdChecker, FlipdMission, FlipdValues, FlipdVisit, FlipdCrossBrand, FlipdSignOff,
@@ -17,4 +18,7 @@ export const renderers: Record<string, SectionComponent> = {
   'flipd.crossBrand': FlipdCrossBrand,
   'flipd.signOff':    FlipdSignOff,
   'flipd.menu':       FlipdMenuSection,
+  'flipd.lineup':     FlipdLineup,
+  'flipd.gallery':    FlipdGallery,
+  'flipd.how':        FlipdHow,
 }
