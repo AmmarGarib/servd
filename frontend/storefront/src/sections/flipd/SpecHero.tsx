@@ -52,7 +52,9 @@ const GAP = 0.085
 const TIGHT = 0.05
 
 // The impact marks struck off the ground line, as angles off the vertical.
-const TICKS = [-66, -42, -18, 18, 42, 66]
+const TICKS = [-74, -56, -38, -20, 20, 38, 56, 74]
+// The cartoon puffs kicked out along the ground on impact: direction and size.
+const PUFFS = [{ x: -1, s: 1 }, { x: -0.62, s: 0.7 }, { x: 0.62, s: 0.7 }, { x: 1, s: 1 }]
 
 function clampWidth(v: unknown): number {
   const n = typeof v === 'number' ? v : Number(v)
@@ -166,6 +168,9 @@ export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
               <span className="flipd-spec-groundrule" />
               {TICKS.map((a) => (
                 <span key={a} className="flipd-spec-tick" style={{ ['--a' as string]: `${a}deg` } as CSSProperties} />
+              ))}
+              {PUFFS.map((pf, i) => (
+                <span key={i} className="flipd-spec-puff" style={{ ['--x' as string]: pf.x, ['--s' as string]: pf.s } as CSSProperties} />
               ))}
             </div>
           </div>

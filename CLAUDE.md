@@ -4213,6 +4213,8 @@ shipping.
   TWO clocks — the FALL follows the scroll (`--scroll-progress` → `--f`, parts spaced like the badge), the LANDING is
   real-time keyframes started by `.is-landed` (`useScrollProgress liveAt`): squash, each part bounces by its height
   (`--j`), settles overlapped (`TIGHT`) as an assembled burger; scrolling back lifts it apart. Never tie the bounce to
-  the scroll again. `flipd.lineup` (`Showcase.tsx`, server) reads the LIVE menu (photo = the menu item's `imageUrl` or a
+  the scroll again. The landing is a CARTOON impact (owner, 2026-12-06: "I need it to bounce downwards … like in
+  cartoons"): it pancakes wide and flat INTO the ground (the ground line gives), holds a beat, springs up tall with the
+  layers thrown apart, puffs and strike marks kick out, the copy jolts. `flipd.lineup` (`Showcase.tsx`, server) reads the LIVE menu (photo = the menu item's `imageUrl` or a
   card upload; drinks left out by `skipCategories`); a frame with no photo is a designed tile (badge / caption), never
   a grey box. Product photos go on the menu item (admin → Menu) or in Storefront → the section's fields.

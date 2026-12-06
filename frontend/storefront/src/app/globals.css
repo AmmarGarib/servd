@@ -1175,7 +1175,7 @@ html:has(.simmer-page) {
   align-items: center;
   transform-origin: 50% 100%;
   --travel: max(0px, calc(100cqh - var(--fw) * var(--stack, 1) - 1.75rem));
-  --y: calc(var(--f, 0) * (0.6 + 0.4 * var(--f, 0)));
+  --y: calc(var(--f, 0) * (0.42 + 0.58 * var(--f, 0) * var(--f, 0)));
   transform: translateY(calc((var(--y) - 1) * var(--travel)));
   will-change: transform;
 }
@@ -1206,52 +1206,59 @@ html:has(.simmer-page) {
 .flipd-page .flipd-spec-art img { display: block; width: 100%; height: auto; }
 
 /* ── The landing ───────────────────────────────────────────────────────────
-   Every part gets the same three-bounce curve, scaled by how high it sits
-   (--j): the crown is thrown furthest, the heel barely leaves the ground, so
-   the stack opens up on the first hop and claps shut again. Rising segments
-   decelerate, falling ones accelerate — that is the whole trick of a bounce.
-   It ends at 0: the assembled, tighter-than-the-logo burger. */
+   A CARTOON landing (owner, 2026-12-06: "I need it to bounce downwards … like
+   in cartoons, it has impact"). It hits and keeps going: the whole burger
+   pancakes — wide, flat, driven a little INTO the ground, which gives under
+   it — holds there for a beat, then springs up tall and thin, the layers
+   thrown apart (the crown furthest), and comes down for two smaller bounces.
+   Rising segments decelerate, falling ones accelerate. It ends at 0: the
+   assembled, tighter-than-the-logo burger. */
 .flipd-page .is-landed .flipd-spec-part {
   transition: none;
-  animation: flipd-spec-land 1.3s both;
-  animation-delay: calc(var(--j, 0) * 26ms);
+  animation: flipd-spec-land 1.55s both;
+  animation-delay: calc(var(--j, 0) * 18ms);
 }
 @keyframes flipd-spec-land {
-  0%   { transform: translateY(calc(var(--j, 0) * var(--fw) * var(--gap, 0.08) * -1)); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.6); }
-  12%  { transform: translateY(calc(var(--j, 0) * var(--fw) * 0.007)); animation-timing-function: cubic-bezier(0.1, 0.6, 0.3, 1); }
-  35%  { transform: translateY(calc((0.035 + var(--j, 0) * 0.05) * var(--fw) * -1)); animation-timing-function: cubic-bezier(0.6, 0, 0.95, 0.55); }
-  56%  { transform: translateY(calc(var(--j, 0) * var(--fw) * 0.004)); animation-timing-function: cubic-bezier(0.1, 0.6, 0.3, 1); }
-  70%  { transform: translateY(calc((0.035 + var(--j, 0) * 0.05) * var(--fw) * -0.3)); animation-timing-function: cubic-bezier(0.6, 0, 0.95, 0.55); }
-  82%  { transform: translateY(calc(var(--j, 0) * var(--fw) * 0.002)); animation-timing-function: cubic-bezier(0.1, 0.6, 0.3, 1); }
-  90%  { transform: translateY(calc((0.035 + var(--j, 0) * 0.05) * var(--fw) * -0.09)); animation-timing-function: cubic-bezier(0.6, 0, 0.95, 0.55); }
+  0%   { transform: translateY(calc(var(--j, 0) * var(--fw) * var(--gap, 0.08) * -1)); animation-timing-function: cubic-bezier(0.7, 0, 1, 0.7); }
+  /* slammed shut and then some: each layer driven into the one below */
+  9%   { transform: translateY(calc(var(--j, 0) * var(--fw) * 0.03)); animation-timing-function: linear; }
+  17%  { transform: translateY(calc(var(--j, 0) * var(--fw) * 0.026)); animation-timing-function: cubic-bezier(0.1, 0.7, 0.25, 1); }
+  /* the spring: thrown up and apart */
+  40%  { transform: translateY(calc((0.06 + var(--j, 0) * 0.085) * var(--fw) * -1)); animation-timing-function: cubic-bezier(0.6, 0, 0.95, 0.5); }
+  58%  { transform: translateY(calc(var(--j, 0) * var(--fw) * 0.012)); animation-timing-function: cubic-bezier(0.1, 0.6, 0.3, 1); }
+  71%  { transform: translateY(calc((0.06 + var(--j, 0) * 0.085) * var(--fw) * -0.3)); animation-timing-function: cubic-bezier(0.6, 0, 0.95, 0.5); }
+  83%  { transform: translateY(calc(var(--j, 0) * var(--fw) * 0.005)); animation-timing-function: cubic-bezier(0.1, 0.6, 0.3, 1); }
+  91%  { transform: translateY(calc((0.06 + var(--j, 0) * 0.085) * var(--fw) * -0.08)); animation-timing-function: cubic-bezier(0.6, 0, 0.95, 0.5); }
   100% { transform: translateY(0); }
 }
-/* The whole burger flattens on each contact and stretches as it leaves. From
-   the base, so it squashes ONTO the ground. */
+/* The whole burger: pancake (and sink), hold, stretch, settle. From the base,
+   so it squashes ONTO — and into — the ground. */
 .flipd-page .is-landed .flipd-spec-stage {
-  animation: flipd-spec-squash 1.3s both;
+  animation: flipd-spec-squash 1.55s both;
 }
 @keyframes flipd-spec-squash {
-  0%   { transform: translateY(0) scale(1, 1); }
-  9%   { transform: translateY(0) scale(1.08, 0.84); }
-  22%  { transform: translateY(0) scale(0.965, 1.06); }
-  38%  { transform: translateY(0) scale(1, 1); }
+  0%   { transform: translateY(0) scale(1, 1); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  9%   { transform: translateY(calc(var(--fw) * 0.05)) scale(1.3, 0.56); animation-timing-function: linear; }
+  17%  { transform: translateY(calc(var(--fw) * 0.045)) scale(1.26, 0.6); animation-timing-function: cubic-bezier(0.15, 0.8, 0.25, 1); }
+  30%  { transform: translateY(0) scale(0.86, 1.2); }
+  42%  { transform: translateY(0) scale(0.97, 1.04); }
   56%  { transform: translateY(0) scale(1, 1); }
-  61%  { transform: translateY(0) scale(1.04, 0.93); }
-  70%  { transform: translateY(0) scale(0.99, 1.015); }
+  61%  { transform: translateY(calc(var(--fw) * 0.015)) scale(1.1, 0.86); }
+  70%  { transform: translateY(0) scale(0.97, 1.04); }
   82%  { transform: translateY(0) scale(1, 1); }
-  86%  { transform: translateY(0) scale(1.015, 0.975); }
-  93%, 100% { transform: translateY(0) scale(1, 1); }
+  86%  { transform: translateY(0) scale(1.035, 0.95); }
+  94%, 100% { transform: translateY(0) scale(1, 1); }
 }
-/* …and the words feel it. */
+/* …and everything else on the sheet feels it. */
 .flipd-page .is-landed .flipd-spec-copy {
-  animation: flipd-spec-jolt 0.55s 0.03s both;
+  animation: flipd-spec-jolt 0.7s both;
 }
 @keyframes flipd-spec-jolt {
   0%   { transform: translateY(0); }
-  18%  { transform: translateY(7px); }
-  48%  { transform: translateY(-5px); }
-  74%  { transform: translateY(2px); }
+  14%  { transform: translateY(16px); }
+  36%  { transform: translateY(-11px); }
+  58%  { transform: translateY(6px); }
+  78%  { transform: translateY(-2px); }
   100% { transform: translateY(0); }
 }
 
@@ -1265,7 +1272,7 @@ html:has(.simmer-page) {
   max-width: 100%;
   height: 1.5rem;
   flex-shrink: 0;
-  --y: calc(var(--f, 0) * (0.6 + 0.4 * var(--f, 0)));
+  --y: calc(var(--f, 0) * (0.42 + 0.58 * var(--f, 0) * var(--f, 0)));
 }
 .flipd-page .flipd-spec-groundrule {
   position: absolute;
@@ -1299,17 +1306,45 @@ html:has(.simmer-page) {
   transform: translateX(-50%) rotate(var(--a, 0deg)) translateY(0.15rem) scaleY(0);
   opacity: 0;
 }
-.flipd-page .is-landed .flipd-spec-groundrule { animation: flipd-spec-rule 0.6s both; }
-.flipd-page .is-landed .flipd-spec-tick { animation: flipd-spec-strike 0.6s both; }
+.flipd-page .is-landed .flipd-spec-ground { animation: flipd-spec-give 0.75s both; }
+.flipd-page .is-landed .flipd-spec-groundrule { animation: flipd-spec-rule 0.75s both; }
+.flipd-page .is-landed .flipd-spec-tick { animation: flipd-spec-strike 0.7s both; }
+.flipd-page .is-landed .flipd-spec-puff { animation: flipd-spec-puff 0.8s 0.04s both; }
+/* The ground gives under the hit and springs back. */
+@keyframes flipd-spec-give {
+  0%   { transform: translateY(0); }
+  12%  { transform: translateY(calc(var(--fw) * 0.05)); }
+  38%  { transform: translateY(calc(var(--fw) * -0.012)); }
+  62%  { transform: translateY(calc(var(--fw) * 0.006)); }
+  100% { transform: translateY(0); }
+}
+/* Cartoon puffs: drawn rings kicked out along the ground. Line art, no fill. */
+.flipd-page .flipd-spec-puff {
+  position: absolute;
+  top: -0.9rem;
+  left: 50%;
+  width: calc(var(--fw) * 0.16 * var(--s, 1));
+  aspect-ratio: 1;
+  margin-left: calc(var(--fw) * -0.08 * var(--s, 1));
+  border: 2px solid var(--flipd-blue);
+  border-radius: 50%;
+  opacity: 0;
+  transform: translateX(calc(var(--x, 1) * var(--fw) * 0.3)) scale(0.2);
+}
+@keyframes flipd-spec-puff {
+  0%   { opacity: 0; transform: translateX(calc(var(--x, 1) * var(--fw) * 0.34)) translateY(0) scale(0.2); }
+  12%  { opacity: 0.95; }
+  100% { opacity: 0; transform: translateX(calc(var(--x, 1) * var(--fw) * 0.86)) translateY(calc(var(--fw) * -0.1)) scale(1.25); }
+}
 @keyframes flipd-spec-rule {
   0%   { transform: translateX(-50%) scaleX(1); opacity: 0.45; }
-  14%  { transform: translateX(-50%) scaleX(1.22); opacity: 1; }
+  12%  { transform: translateX(-50%) scaleX(1.5); opacity: 1; }
   100% { transform: translateX(-50%) scaleX(1); opacity: 0.45; }
 }
 @keyframes flipd-spec-strike {
   0%   { transform: translateX(-50%) rotate(var(--a, 0deg)) translateY(0.15rem) scaleY(0); opacity: 0; }
-  16%  { transform: translateX(-50%) rotate(var(--a, 0deg)) translateY(0.5rem) scaleY(1); opacity: 1; }
-  100% { transform: translateX(-50%) rotate(var(--a, 0deg)) translateY(1.5rem) scaleY(0.4); opacity: 0; }
+  14%  { transform: translateX(-50%) rotate(var(--a, 0deg)) translateY(0.7rem) scaleY(1.9); opacity: 1; }
+  100% { transform: translateX(-50%) rotate(var(--a, 0deg)) translateY(2.6rem) scaleY(0.5); opacity: 0; }
 }
 
 /* What is in it — named once it has landed, beside the layer. Wide screens. */
@@ -1419,7 +1454,8 @@ html:has(.simmer-page) {
   .flipd-page .flipd-spec-art { transform: none; }
   .flipd-page .is-landed .flipd-spec-copy,
   .flipd-page .is-landed .flipd-spec-groundrule { animation: none; }
-  .flipd-page .flipd-spec-tick { display: none; }
+  .flipd-page .flipd-spec-tick, .flipd-page .flipd-spec-puff { display: none; }
+  .flipd-page .is-landed .flipd-spec-ground { animation: none; }
   .flipd-page .flipd-spec-shadow { opacity: 0.18; transform: translateX(-50%); }
   .flipd-page .flipd-spec-callout { opacity: 1; }
   .flipd-page .flipd-spec-hint { display: none; }
