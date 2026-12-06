@@ -378,7 +378,6 @@ export const pages: PageDefault[] = [
       { variant: 'flipd.specHero' },
       { variant: 'flipd.checker' },
       { variant: 'flipd.lineup' },
-      { variant: 'flipd.gallery' },
       { variant: 'flipd.how' },
       { variant: 'flipd.visit' },
       { variant: 'flipd.checker' },

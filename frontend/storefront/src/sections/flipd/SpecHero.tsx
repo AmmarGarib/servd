@@ -15,7 +15,7 @@
 //
 // The copy and the Order button are on screen from the first frame: a visitor never has to scroll to order.
 
-import type { CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useScrollProgress } from '../../components/kinetic/motionHooks'
 import { formatBrandName } from '../../lib/concept'
 import type { SectionProps } from '../types'
@@ -44,9 +44,13 @@ const UPLOAD_PART_RATIO = 'auto 5 / 1'
 const UPLOAD_RATIO = 1 / 5
 const MAX_PARTS = 5
 
-/** Where on the scroll the burger meets the ground. The rest of the pinned scroll is the landing's own time. */
-const LAND = 0.74
-const FALL_FROM = 0.03
+/**
+ * A SHORT scroll starts it; the rest plays by itself (owner, 2026-12-06: "make the scroll shorter … make the rest of
+ * the animation auto"). The burger follows the scroll for the first part of the way down (up to TRIGGER of the pinned
+ * scroll, by which point it has fallen REACH of the way); from there it drops and lands on real time, once.
+ */
+const TRIGGER = 0.35
+const REACH = 0.3
 /** The gap between parts while it falls (the logo's spacing) and how far they overlap once assembled, × the width. */
 const GAP = 0.085
 const TIGHT = 0.05
@@ -60,7 +64,10 @@ function clampWidth(v: unknown): number {
 }
 
 export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
-  const { ref, past } = useScrollProgress<HTMLElement>({ liveAt: LAND })
+  const { ref, past } = useScrollProgress<HTMLElement>({ liveAt: TRIGGER })
+  // Once it has landed it stays landed: scrolling back up never replays or rewinds it.
+  const [landed, setLanded] = useState(false)
+  useEffect(() => { if (past) setLanded(true) }, [past])
 
   const brandName = formatBrandName(ctx.concept?.name ?? 'flipd')
   const mark = str(fields.mark).trim() || brandName
@@ -93,13 +100,13 @@ export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
   const stack = parts.reduce((s, p) => s + p.h, 0) + Math.max(0, n - 1) * (GAP - TIGHT)
 
   // 0 at the top, 1 on the ground. A touch of acceleration, but it still "goes down with the scroll".
-  const f = `max(0, min(1, (var(--scroll-progress, 0) - ${FALL_FROM}) * ${(1 / (LAND - FALL_FROM)).toFixed(4)}))`
+  const f = `max(0, min(${REACH}, var(--scroll-progress, 0) * ${(REACH / TRIGGER).toFixed(4)}))`
 
   return (
     <div className="flipd-page">
       <section ref={ref} className="flipd-spec" aria-label={ariaLabel}>
         <h1 className="sr-only">{heading}</h1>
-        <div className={`flipd-spec-pin${past ? ' is-landed' : ''}`}>
+        <div className={`flipd-spec-pin${landed ? ' is-landed' : ''}`}>
 
           <div className="flipd-spec-copy">
             {eyebrow && <span className="flipd-eyebrow">{eyebrow}</span>}

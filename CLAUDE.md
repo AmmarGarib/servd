@@ -4218,3 +4218,7 @@ shipping.
   layers thrown apart, puffs and strike marks kick out, the copy jolts. `flipd.lineup` (`Showcase.tsx`, server) reads the LIVE menu (photo = the menu item's `imageUrl` or a
   card upload; drinks left out by `skipCategories`); a frame with no photo is a designed tile (badge / caption), never
   a grey box. Product photos go on the menu item (admin → Menu) or in Storefront → the section's fields.
+  **Short scroll, then automatic (owner, 2026-12-06: "make the scroll shorter … make the rest of the animation
+  auto"):** the burger follows only the first ~150px of scroll (`TRIGGER` / `REACH`), then drops and lands on real time,
+  once (it stays landed on scrolling back); no patty flip, no impact circles; `flipd.gallery` is off the default page
+  (still in the catalogue).

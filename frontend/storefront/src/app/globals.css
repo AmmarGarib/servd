@@ -1098,7 +1098,7 @@ html:has(.simmer-page) {
 .flipd-page .flipd-spec {
   position: relative;
   /* Capped in pixels as well as vh: a wheel notch is 100px on every monitor. */
-  height: calc(100vh + min(150vh, 1400px));
+  height: calc(100vh + min(45vh, 420px));
 }
 .flipd-page .flipd-spec-pin {
   position: sticky;
@@ -1175,7 +1175,7 @@ html:has(.simmer-page) {
   align-items: center;
   transform-origin: 50% 100%;
   --travel: max(0px, calc(100cqh - var(--fw) * var(--stack, 1) - 1.75rem));
-  --y: calc(var(--f, 0) * (0.42 + 0.58 * var(--f, 0) * var(--f, 0)));
+  --y: var(--f, 0);
   transform: translateY(calc((var(--y) - 1) * var(--travel)));
   will-change: transform;
 }
@@ -1200,8 +1200,6 @@ html:has(.simmer-page) {
 .flipd-page .flipd-spec-art {
   display: block;
   width: var(--w, 100%);
-  transform: perspective(700px) rotateX(calc((1 - min(1, var(--f, 0) * 1.35)) * var(--flip, 0deg)));
-  transform-style: preserve-3d;
 }
 .flipd-page .flipd-spec-art img { display: block; width: 100%; height: auto; }
 
@@ -1215,8 +1213,8 @@ html:has(.simmer-page) {
    assembled, tighter-than-the-logo burger. */
 .flipd-page .is-landed .flipd-spec-part {
   transition: none;
-  animation: flipd-spec-land 2.5s ease-in-out both;
-  animation-delay: calc(var(--j, 0) * 24ms);
+  animation: flipd-spec-land 2.5s ease-in-out forwards;
+  animation-delay: calc(var(--drop) + var(--j, 0) * 24ms);
 }
 /* Slower and smoother (owner, 2026-12-06): one deep landing, one soft bounce. */
 @keyframes flipd-spec-land {
@@ -1233,7 +1231,21 @@ html:has(.simmer-page) {
 /* The whole burger: pancake (and sink), hold, stretch, settle. From the base,
    so it squashes ONTO — and into — the ground. */
 .flipd-page .is-landed .flipd-spec-stage {
-  animation: flipd-spec-squash 2.5s ease-in-out both;
+  /* The rest plays by itself (owner, 2026-12-06: "make the rest of the
+     animation auto"): a short scroll starts it, then the burger drops the
+     remaining way on real time and lands. */
+  animation: flipd-spec-drop var(--drop) cubic-bezier(0.45, 0, 0.9, 0.7) both,
+             flipd-spec-squash 2.5s ease-in-out var(--drop) forwards;
+}
+.flipd-page .flipd-spec-pin { --drop: 0.75s; }
+@keyframes flipd-spec-drop {
+  from { transform: translateY(calc((var(--y) - 1) * var(--travel))); }
+  to   { transform: translateY(0); }
+}
+.flipd-page .is-landed .flipd-spec-shadow {
+  opacity: 0.2;
+  transform: translateX(-50%) scaleX(1);
+  transition: opacity var(--drop) ease-in, transform var(--drop) ease-in;
 }
 @keyframes flipd-spec-squash {
   0%   { transform: translateY(0) scale(1, 1); }
@@ -1247,7 +1259,7 @@ html:has(.simmer-page) {
 }
 /* …and everything else on the sheet feels it. */
 .flipd-page .is-landed .flipd-spec-copy {
-  animation: flipd-spec-jolt 1.3s ease-in-out both;
+  animation: flipd-spec-jolt 1.3s ease-in-out var(--drop) both;
 }
 @keyframes flipd-spec-jolt {
   0%   { transform: translateY(0); }
@@ -1267,7 +1279,7 @@ html:has(.simmer-page) {
   max-width: 100%;
   height: 1.5rem;
   flex-shrink: 0;
-  --y: calc(var(--f, 0) * (0.42 + 0.58 * var(--f, 0) * var(--f, 0)));
+  --y: var(--f, 0);
 }
 .flipd-page .flipd-spec-groundrule {
   position: absolute;
@@ -1301,9 +1313,9 @@ html:has(.simmer-page) {
   transform: translateX(-50%) rotate(var(--a, 0deg)) translateY(0.15rem) scaleY(0);
   opacity: 0;
 }
-.flipd-page .is-landed .flipd-spec-ground { animation: flipd-spec-give 1.3s ease-in-out both; }
-.flipd-page .is-landed .flipd-spec-groundrule { animation: flipd-spec-rule 1.3s ease-out both; }
-.flipd-page .is-landed .flipd-spec-tick { animation: flipd-spec-strike 1.1s ease-out both; }
+.flipd-page .is-landed .flipd-spec-ground { animation: flipd-spec-give 1.3s ease-in-out var(--drop) both; }
+.flipd-page .is-landed .flipd-spec-groundrule { animation: flipd-spec-rule 1.3s ease-out var(--drop) both; }
+.flipd-page .is-landed .flipd-spec-tick { animation: flipd-spec-strike 1.1s ease-out var(--drop) both; }
 /* The ground gives under the hit and springs back. */
 @keyframes flipd-spec-give {
   0%   { transform: translateY(0); }
@@ -1394,7 +1406,7 @@ html:has(.simmer-page) {
 
 /* Phone and tablet: the burger falls above the words. */
 @media (max-width: 900px) {
-  .flipd-page .flipd-spec { height: calc(100vh + min(120vh, 1000px)); }
+  .flipd-page .flipd-spec { height: calc(100vh + min(40vh, 360px)); }
   .flipd-page .flipd-spec-pin {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
