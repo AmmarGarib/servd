@@ -200,7 +200,7 @@ function OfflineQueuePanel({ entries, online, onReplay, onClose }: {
                       Rung by {e.userName ?? 'an earlier login'}{other ? ' — sent by itself only when they sign in here' : ''}
                     </p>
                   </div>
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-black uppercase ${refused ? 'bg-kds-red text-white' : 'bg-kds-amber text-kds-bg'}`}>
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-black uppercase ${refused ? 'bg-kds-red text-primary-on' : 'bg-kds-amber text-kds-bg'}`}>
                     {refused ? 'Refused' : 'Waiting'}
                   </span>
                 </div>

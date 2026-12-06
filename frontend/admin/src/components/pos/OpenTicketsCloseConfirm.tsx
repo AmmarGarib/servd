@@ -16,7 +16,7 @@ const TONES = {
     row: 'border-kds-border',
     due: 'text-kds-amber',
     error: 'text-kds-red',
-    confirm: 'bg-kds-red text-white',
+    confirm: 'bg-kds-red text-primary-on',
     back: 'border-kds-border text-kds-text',
   },
   admin: {

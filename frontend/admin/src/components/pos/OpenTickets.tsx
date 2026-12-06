@@ -42,7 +42,7 @@ export function OpenTickets({ brandName, tickets, loading, error, onPick, onClos
       .finally(() => setPrinting(null))
   }
   return (
-    <div className="erp-kitchen-dark fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center"
+    <div className="erp-till-light fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center"
       role="presentation">
       <div ref={panelRef} role="dialog" aria-modal="true" aria-label="Open tickets"
         className="flex max-h-[85dvh] w-full max-w-md flex-col rounded-t-2xl bg-kds-card outline-none sm:rounded-2xl"

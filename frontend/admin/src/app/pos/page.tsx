@@ -292,13 +292,13 @@ export default function PosPage() {
 
   const showMenuPane = view === 'home'
   return (
-    <div className="erp-kitchen-dark flex h-screen h-dvh flex-col overflow-hidden bg-kds-bg">
+    <div className="erp-till-light flex h-screen h-dvh flex-col overflow-hidden bg-kds-bg">
       {/* Banners */}
       <OfflineQueueBar />
       {!shiftId && (
         <div className="flex items-center justify-between border-b border-kds-red bg-kds-red/20 px-3 py-2">
           <span className="flex items-center gap-1.5 text-sm font-semibold text-kds-red"><TriangleAlert size={16} aria-hidden="true" /> No shift open — payments will be blocked</span>
-          <Link href="/pos/shift" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-kds-red px-4 text-sm font-bold text-white hover:opacity-90">Open Shift <ArrowRight size={16} aria-hidden="true" /></Link>
+          <Link href="/pos/shift" className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-kds-red px-4 text-sm font-bold text-primary-on hover:opacity-90">Open Shift <ArrowRight size={16} aria-hidden="true" /></Link>
         </div>
       )}
 
@@ -337,7 +337,7 @@ export default function PosPage() {
           <button type="button" onClick={() => setShowTickets('settle')} disabled={!conceptId}
             className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-kds-border px-3 py-1 text-sm font-semibold text-kds-text hover:border-kds-green disabled:opacity-30">
             Open tickets
-            {ticketCount > 0 && <span className="rounded-full bg-kds-amber px-2 text-xs font-black text-black">{ticketCount}</span>}
+            {ticketCount > 0 && <span className="rounded-full bg-kds-amber px-2 text-xs font-black text-primary-on">{ticketCount}</span>}
           </button>
         </div>
       </div>
@@ -460,7 +460,7 @@ function MenuDrawer({ onClose, children }: { onClose: () => void; children: Reac
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/60" onClick={onClose} aria-hidden="true" />
-      <div ref={panelRef} role="dialog" aria-modal="true" aria-label="Till menu" className="erp-kitchen-dark fixed inset-y-0 left-0 z-50 w-80 max-w-[90vw] border-r border-kds-border bg-kds-card outline-none">{children}</div>
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-label="Till menu" className="erp-till-light fixed inset-y-0 left-0 z-50 w-80 max-w-[90vw] border-r border-kds-border bg-kds-card outline-none">{children}</div>
     </>
   )
 }
@@ -469,7 +469,7 @@ function NoShiftNotice({ onClose }: { onClose: () => void }) {
   const panelRef = useRef<HTMLDivElement>(null)
   useDialog(panelRef, { onClose })
   return (
-    <div className="erp-kitchen-dark fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4" role="presentation">
+    <div className="erp-till-light fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4" role="presentation">
       <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="no-shift-title" className="w-full max-w-sm space-y-4 rounded-2xl bg-kds-card p-6 text-center outline-none">
         <TriangleAlert size={40} aria-hidden="true" className="mx-auto text-kds-amber" />
         <h2 id="no-shift-title" className="text-lg font-bold text-kds-text">No Shift Open</h2>

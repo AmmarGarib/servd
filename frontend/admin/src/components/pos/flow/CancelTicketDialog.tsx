@@ -45,7 +45,7 @@ export function CancelTicketDialog({ ticket, onClose, onDone }: { ticket: TillOr
         <ErrorLine text={error} />
         <div className="flex gap-3">
           <button type="button" onClick={onClose} className={`${ghostBtn} flex-1`}>Keep it</button>
-          <button type="submit" disabled={busy || !reason.trim() || (!isManager && !pin.trim())} className="min-h-11 flex-1 rounded-xl bg-kds-red px-4 py-3 font-bold text-white disabled:opacity-30">{busy ? 'Cancelling…' : 'Cancel ticket'}</button>
+          <button type="submit" disabled={busy || !reason.trim() || (!isManager && !pin.trim())} className="min-h-11 flex-1 rounded-xl bg-kds-red px-4 py-3 font-bold text-primary-on disabled:opacity-30">{busy ? 'Cancelling…' : 'Cancel ticket'}</button>
         </div>
       </form>
     </FlowDialog>

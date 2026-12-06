@@ -412,7 +412,7 @@ export function SettleScreen({ ticket, brand, onClose, startOnSplit }: {
   const tipsHere = (tile === 'card' || tile === 'raast') && way === 'servd'
 
   return (
-    <div className="erp-kitchen-dark fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center" role="presentation">
+    <div className="erp-till-light fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center" role="presentation">
       <div ref={panelRef} role="dialog" aria-modal="true" aria-label={`Settle ${title}`}
         className="flex max-h-[96dvh] w-full max-w-lg flex-col rounded-t-2xl bg-kds-card outline-none sm:rounded-2xl" style={{ overscrollBehavior: 'contain' }}>
         <div className="flex shrink-0 items-center justify-between border-b border-kds-border py-2 pl-5 pr-1">

@@ -131,7 +131,7 @@ export function OrderSummary({ conceptId, onMenu, onRecall, onChangeOwner }: {
             <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => { setTab(k); setPicked(null) }}
               className={`flex min-h-11 flex-1 items-center justify-center gap-2 border-b-2 px-3 text-sm font-semibold ${tab === k ? 'border-kds-green text-kds-text' : 'border-transparent text-kds-subtext hover:text-kds-text'}`}>
               {label}
-              <span className={`rounded-full px-2 text-xs font-black ${k === 'running' ? 'bg-kds-amber text-black' : k === 'settled' ? 'bg-kds-green text-primary-on' : k === 'voided' ? 'bg-kds-red text-white' : 'bg-kds-border text-kds-text'}`}>{list.data?.counts[k] ?? 0}</span>
+              <span className={`rounded-full px-2 text-xs font-black ${k === 'running' ? 'bg-kds-amber text-primary-on' : k === 'settled' ? 'bg-kds-green text-primary-on' : k === 'voided' ? 'bg-kds-red text-primary-on' : 'bg-kds-border text-kds-text'}`}>{list.data?.counts[k] ?? 0}</span>
             </button>
           ))}
         </div>
@@ -253,7 +253,7 @@ function CreditNoteDialog({ row, today, onClose, onDone }: { row: Row; today: st
         <div className="flex gap-3">
           <button type="button" onClick={onClose} className={`${ghostBtn} flex-1`}>Keep it</button>
           <button type="submit" disabled={busy || !reason.trim() || (earlier && (!isCeo || backdated.trim().length < 10))}
-            className="min-h-11 flex-1 rounded-xl bg-kds-red px-4 py-3 font-bold text-white disabled:opacity-30">{busy ? 'Voiding…' : 'Void bill'}</button>
+            className="min-h-11 flex-1 rounded-xl bg-kds-red px-4 py-3 font-bold text-primary-on disabled:opacity-30">{busy ? 'Voiding…' : 'Void bill'}</button>
         </div>
       </form>
     </FlowDialog>

@@ -68,7 +68,7 @@ export function TableBoard({ conceptId, onMenu, onVacant, onOccupied }: {
                 <span className="flex items-start justify-between gap-2">
                   <span className="text-xl font-black text-kds-text">{t.label}</span>
                   {t.occupied
-                    ? <span className="rounded-full bg-kds-amber px-2 py-0.5 text-[11px] font-black uppercase text-black">Occupied</span>
+                    ? <span className="rounded-full bg-kds-amber px-2 py-0.5 text-[11px] font-black uppercase text-primary-on">Occupied</span>
                     : <span className="flex h-8 w-8 items-center justify-center rounded-full bg-kds-green text-primary-on"><Plus size={18} aria-hidden="true" /></span>}
                 </span>
                 {t.occupied && t.order ? (

@@ -125,6 +125,30 @@
     color-scheme: dark;
   }
 
+  /* The kitchen palette (kds-* in tailwind.config.ts). Dark everywhere by
+     default: #1A1A1A page, #242424 cards, white text, green "go". */
+  :root {
+    --kds-bg-rgb: 26 26 26;      --kds-card-rgb: 36 36 36;   --kds-border-rgb: 51 51 51;
+    --kds-text-rgb: 255 255 255; --kds-subtext-rgb: 201 201 201;
+    --kds-amber-rgb: 245 158 11; --kds-red-rgb: 239 68 68;   --kds-green-rgb: 34 197 94; --kds-blue-rgb: 59 130 246;
+  }
+  /* The till is purple on white like the rest of servd (owner, 2026-12-06:
+     "match it to the purple and white color theme. It's really hard to see").
+     Same kds-* utilities, light values: the "go" colour is the servd purple
+     with white text on it. KDS and expo stay dark. */
+  .erp-till-light {
+    --fg-rgb: 38 16 56;
+    --erp-primary-rgb: 106 13 173;  --erp-primary: rgb(106 13 173);
+    --erp-primary-hover-rgb: 88 9 146; --erp-primary-hover: rgb(88 9 146);
+    --erp-primary-ink-rgb: 106 13 173; --erp-primary-ink: rgb(106 13 173);
+    --erp-on-primary-rgb: 255 255 255; --erp-on-primary: rgb(255 255 255);
+    --kds-bg-rgb: 249 247 252;   --kds-card-rgb: 255 255 255; --kds-border-rgb: 208 196 224;
+    --kds-text-rgb: 38 16 56;    --kds-subtext-rgb: 107 91 124;
+    --kds-amber-rgb: 180 83 9;   --kds-red-rgb: 200 30 30;    --kds-green-rgb: 106 13 173; --kds-blue-rgb: 37 99 235;
+    color: rgb(38 16 56);
+    color-scheme: light;
+  }
+
   /* Ticked, picked and slid controls are the servd green (on = green). */
   input[type="checkbox"], input[type="radio"], input[type="range"], progress { accent-color: var(--erp-accent); }
 
@@ -531,7 +555,7 @@
    Page content only (#main): 10-11px helper text becomes 12px, and the faint
    ink tints (text-white/25..45 = ink at 25-45%) become the standard muted
    colour. Not applied inside kitchen / sidebar dark areas. */
-#main :is(.text-\[9px\], .text-\[10px\], .text-\[11px\]):not(:where(.erp-kitchen-dark, .erp-on-secondary) *) { font-size: 12px; line-height: 1.35; }
+#main :is(.text-\[9px\], .text-\[10px\], .text-\[11px\]):not(:where(.erp-kitchen-dark, .erp-till-light, .erp-on-secondary) *) { font-size: 12px; line-height: 1.35; }
 #main :is(.text-white\/20, .text-white\/25, .text-white\/30, .text-white\/35, .text-white\/40, .text-white\/45, .text-s-dim):not(:where(.erp-kitchen-dark, .erp-on-secondary) *) { color: var(--muted); }
 
 /* Banners above the page (test company, lens, view-as, portfolio): their text

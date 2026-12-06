@@ -17,7 +17,7 @@ export function FlowDialog({ title, onClose, children, width = 'max-w-md', dismi
   const panelRef = useRef<HTMLDivElement>(null)
   useDialog(panelRef, { onClose, dismissible })
   return (
-    <div className="erp-kitchen-dark fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center" role="presentation">
+    <div className="erp-till-light fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center" role="presentation">
       <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title}
         className={`flex max-h-[94dvh] w-full ${width} flex-col rounded-t-2xl bg-kds-card outline-none sm:rounded-2xl`}
         style={{ overscrollBehavior: 'contain' }}>

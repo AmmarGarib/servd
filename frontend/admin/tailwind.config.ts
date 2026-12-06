@@ -58,19 +58,17 @@ const config: Config = {
           pink:         '#be185d',
         },
         // ─── KDS Dark (kitchen screens — keep unchanged) ──────────────────
+        // Channel variables (globals.css): dark by default; the till redefines them light (.erp-till-light).
         kds: {
-          bg:      '#1A1A1A',
-          card:    '#242424',
-          border:  '#333333',
-          text:    '#FFFFFF',
-          // F09: lifted from #999 to #C9C9C9 so secondary text passes WCAG AA
-          // contrast on the #242424 ticket-card background (was 3.4:1, now 7:1).
-          // A hot/warm ticket flashes the subtext further (see globals.css).
-          subtext: '#C9C9C9',
-          amber:   '#F59E0B',
-          red:     '#EF4444',
-          green:   '#22C55E',
-          blue:    '#3B82F6',
+          bg:      'rgb(var(--kds-bg-rgb) / <alpha-value>)',
+          card:    'rgb(var(--kds-card-rgb) / <alpha-value>)',
+          border:  'rgb(var(--kds-border-rgb) / <alpha-value>)',
+          text:    'rgb(var(--kds-text-rgb) / <alpha-value>)',
+          subtext: 'rgb(var(--kds-subtext-rgb) / <alpha-value>)',
+          amber:   'rgb(var(--kds-amber-rgb) / <alpha-value>)',
+          red:     'rgb(var(--kds-red-rgb) / <alpha-value>)',
+          green:   'rgb(var(--kds-green-rgb) / <alpha-value>)',
+          blue:    'rgb(var(--kds-blue-rgb) / <alpha-value>)',
         },
         // Source badge colors
         source: {

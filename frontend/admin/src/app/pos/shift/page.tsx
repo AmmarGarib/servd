@@ -101,7 +101,7 @@ export default function ShiftPage() {
   }
 
   return (
-    <div className="erp-kitchen-dark flex min-h-screen min-h-dvh flex-col items-center justify-center bg-kds-bg p-6">
+    <div className="erp-till-light flex min-h-screen min-h-dvh flex-col items-center justify-center bg-kds-bg p-6">
       <div className="w-full max-w-md space-y-6">
         <div className="text-center">
           <h1 className="text-2xl font-black text-kds-text">Shift Management</h1>
@@ -167,7 +167,7 @@ export default function ShiftPage() {
               <button
                 type="submit"
                 disabled={closeMutation.isPending || !closingFloat}
-                className="w-full rounded-xl bg-kds-red py-4 font-bold text-white disabled:opacity-50"
+                className="w-full rounded-xl bg-kds-red py-4 font-bold text-primary-on disabled:opacity-50"
               >
                 {closeMutation.isPending ? 'Closing…' : 'Close Shift & Print Z-Report'}
               </button>
@@ -213,7 +213,7 @@ function ZReportView({ report, onClose }: { report: ClosedZReport; onClose: () =
   const refundDue = report.refundDueCents ?? 0
 
   return (
-    <div className="erp-kitchen-dark flex min-h-screen min-h-dvh flex-col items-center justify-center bg-kds-bg p-6">
+    <div className="erp-till-light flex min-h-screen min-h-dvh flex-col items-center justify-center bg-kds-bg p-6">
       <div className="w-full max-w-md rounded-2xl bg-kds-card p-6 space-y-4">
         <div className="text-center">
           <h1 className="text-2xl font-black text-kds-text">Z-Report</h1>

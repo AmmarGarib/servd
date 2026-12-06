@@ -4234,4 +4234,10 @@ shipping.
   line-up's cards are ONE sideways row. Once the burger lands, SpecHero pages the document itself (wheel, swipe,
   arrow keys → the next stop; a stop taller than the screen gets a second stop at its bottom) and
   `html.flipd-snap body { touch-action: pan-x pinch-zoom }` stops free finger scrolling. Reduced motion: normal scroll.
+- **The till is purple on white (owner, 2026-12-06: "match it to the purple and white color theme. It's really hard to
+  see" — REPLACES "the POS till stays dark").** The `kds-*` colours are channel variables (`--kds-*-rgb` in admin
+  `globals.css`, read by `tailwind.config.ts`), dark by default. Every till screen (`app/pos/**`, `components/pos/**`)
+  uses `.erp-till-light` instead of `.erp-kitchen-dark`: same kds-* utilities, light values — `kds-green` there is the
+  servd purple with white text on it (`text-primary-on`; never `text-white` / `text-black` on a fill). KDS and expo stay
+  dark. `Select.tsx` treats both classes as kds-palette areas.
 

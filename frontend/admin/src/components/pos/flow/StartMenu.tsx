@@ -61,7 +61,7 @@ export function StartMenu({ onPick, ticketCount, active, onClose }: {
       <>
         <span className="text-kds-subtext" aria-hidden="true">{e.icon}</span>
         <span className="flex-1">{e.label}</span>
-        {!!e.badge && <span className="rounded-full bg-kds-amber px-2 text-xs font-black text-black">{e.badge}</span>}
+        {!!e.badge && <span className="rounded-full bg-kds-amber px-2 text-xs font-black text-primary-on">{e.badge}</span>}
       </>
     )
     return e.href

@@ -140,7 +140,7 @@ export default function WaiterPage() {
 
   if (step === 'done') {
     return (
-      <div className="erp-kitchen-dark flex flex-col items-center justify-center h-screen h-dvh gap-6 bg-kds-bg px-6 text-center">
+      <div className="erp-till-light flex flex-col items-center justify-center h-screen h-dvh gap-6 bg-kds-bg px-6 text-center">
         {queuedOffline ? <Clock size={56} aria-hidden="true" className="text-kds-amber" /> : <CircleCheck size={56} aria-hidden="true" className="text-kds-green" />}
         <h1 className="text-2xl font-black text-kds-text">{queuedOffline ? 'Kept on this device — not sent yet' : 'Order Sent!'}</h1>
         <p className="text-kds-subtext">
@@ -187,7 +187,7 @@ export default function WaiterPage() {
   }
 
   return (
-    <div className="erp-kitchen-dark flex flex-col h-screen h-dvh bg-kds-bg overflow-hidden">
+    <div className="erp-till-light flex flex-col h-screen h-dvh bg-kds-bg overflow-hidden">
       <OfflineQueueBar />
 
       {/* Header */}

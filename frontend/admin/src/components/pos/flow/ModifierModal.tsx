@@ -59,7 +59,7 @@ export function ModifierModal({ item, onConfirm, onClose }: {
   const runningTotalCents = item.priceCents + pickedMods.reduce((s: number, m: Modifier) => s + m.priceDeltaCents, 0)
 
   return (
-    <div className="erp-kitchen-dark fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center" role="presentation">
+    <div className="erp-till-light fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center" role="presentation">
       <div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="modifier-modal-title"
         className="flex max-h-[90dvh] w-full max-w-md flex-col rounded-t-2xl bg-kds-card outline-none sm:rounded-2xl"
         style={{ overscrollBehavior: 'contain' }}>

@@ -38,7 +38,7 @@ function useCoarsePointer() {
   return useSyncExternalStore(subscribeCoarse, coarseNow, () => false)
 }
 
-const THEME_CLASSES = ['erp-kitchen-dark', 'erp-on-secondary', 'erp-on-surface']
+const THEME_CLASSES = ['erp-kitchen-dark', 'erp-till-light', 'erp-on-secondary', 'erp-on-surface']
 
 /** `pickedLabel` (an option's `data-picked`) is what the closed control shows once chosen — e.g. a short
  *  "Ali Raza" in the list under its "6030 — Wages" heading, "6030 — Wages › Ali Raza" once picked. */
@@ -195,7 +195,7 @@ function SearchSelect({
   }, [open, focusSearch])
 
   useLayoutEffect(() => {
-    setDarkTrigger(!!triggerRef.current?.closest('.erp-kitchen-dark'))
+    setDarkTrigger(!!triggerRef.current?.closest('.erp-kitchen-dark, .erp-till-light'))
   }, [])
 
   useEffect(() => {
@@ -276,7 +276,7 @@ function SearchSelect({
   }
 
   // Dark areas (KDS, expo, till) don't redefine --surface/--text, so the panel takes the kds palette.
-  const dark = themeClass.includes('erp-kitchen-dark')
+  const dark = themeClass.includes('erp-kitchen-dark') || themeClass.includes('erp-till-light')
   const mutedCls = dark ? 'text-kds-subtext' : ''
   const mutedStyle = dark ? undefined : { color: 'var(--muted)' }
   // React events bubble through portals to the opener's ancestors (a card's onClick…); stop them here.

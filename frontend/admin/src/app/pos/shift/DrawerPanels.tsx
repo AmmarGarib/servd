@@ -108,7 +108,7 @@ export function VendorPayoutPanel({ shiftId }: { shiftId: string }) {
       <button
         type="submit"
         disabled={!canPayOut}
-        className="w-full rounded-xl bg-kds-amber py-3 font-bold text-black disabled:opacity-50"
+        className="w-full rounded-xl bg-kds-amber py-3 font-bold text-primary-on disabled:opacity-50"
       >
         {payout.isPending ? 'Recording…' : 'Pay out'}
       </button>

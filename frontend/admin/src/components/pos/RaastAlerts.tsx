@@ -118,12 +118,12 @@ export function RaastAlerts({ shiftId, brand, tickets, isManager, onBillPaid }: 
           className="min-h-11 flex shrink-0 items-center gap-2 rounded-lg border border-kds-amber px-3 py-1 text-sm font-semibold text-kds-amber hover:bg-kds-amber/10"
         >
           Bank alerts
-          <span className="rounded-full bg-kds-amber px-2 text-xs font-black text-black">{alerts.length}</span>
+          <span className="rounded-full bg-kds-amber px-2 text-xs font-black text-primary-on">{alerts.length}</span>
         </button>
       )}
 
       {toast && (
-        <div className="erp-kitchen-dark fixed bottom-5 left-5 z-[60] max-w-sm rounded-xl border border-kds-green bg-kds-card px-4 py-3 shadow-lg" role="status">
+        <div className="erp-till-light fixed bottom-5 left-5 z-[60] max-w-sm rounded-xl border border-kds-green bg-kds-card px-4 py-3 shadow-lg" role="status">
           <div className="flex items-start gap-3">
             <p className="text-sm font-semibold text-kds-green">{toast}</p>
             <button type="button" onClick={() => setToast(null)} aria-label="Dismiss"
@@ -172,7 +172,7 @@ function BankAlertsDialog({ onClose, children }: { onClose: () => void; children
   const panelRef = useRef<HTMLDivElement>(null)
   useDialog(panelRef, { onClose })
   return (
-    <div className="erp-kitchen-dark fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center" role="presentation">
+    <div className="erp-till-light fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center" role="presentation">
       <div ref={panelRef} role="dialog" aria-modal="true" aria-label="Bank alerts"
         className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-t-2xl bg-kds-card outline-none sm:rounded-2xl"
         style={{ overscrollBehavior: 'contain' }}>
