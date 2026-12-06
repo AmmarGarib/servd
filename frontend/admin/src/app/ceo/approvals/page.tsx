@@ -27,6 +27,7 @@ import { RecordDetail } from '../../../components/hr/RecordDetail'
 import { PENDING_LAYOUTS_KEY } from '../../../components/storefront/ApprovalsPanel'
 import { ApprovalActionDialog } from '../../../components/approvals/ApprovalActionDialog'
 import { DecidedByMe } from '../../../components/approvals/DecidedByMe'
+import { SentByMe } from '../../../components/approvals/SentByMe'
 import { MyPoTasksCard } from '../../../components/procurement/MyPoTasksCard'
 import { JournalRequestDiff } from '../../accounting/journal/JournalRequestDiff'
 import {
@@ -362,6 +363,7 @@ function ApprovalsInbox() {
         )}
       </div>
 
+      <SentByMe rootKey={APPROVALS_ROOT} />
       <DecidedByMe rootKey={APPROVALS_ROOT} />
 
       {chosen.length > 0 && (

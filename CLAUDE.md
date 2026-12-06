@@ -4240,4 +4240,12 @@ shipping.
   uses `.erp-till-light` instead of `.erp-kitchen-dark`: same kds-* utilities, light values — `kds-green` there is the
   servd purple with white text on it (`text-primary-on`; never `text-white` / `text-black` on a fill). KDS and expo stay
   dark. `Select.tsx` treats both classes as kds-palette areas.
+- **"Sent by you — still waiting" on the approvals page (owner, 2026-12-06: "How can i see all pending approvals i
+  have sent to CEO from Finance?").** `GET /approvals/sent` (`approvals/sent.ts`, any staff login): what the caller RAISED
+  or PASSED ON (finance's check / approval) that still waits on the next person — cash vouchers, payroll and stipend
+  runs, GRNs, inter-company transfers, journal requests, bank reconciliations, shift corrections, period reopen, account
+  merges, voucher voids, fixed-asset requests, POs — with company, amount, when sent, who it waits on (CEO / finance) and
+  a link. Read only over each module's own table (no new store); only the caller's member companies. A new type a
+  person sends on adds a reader there. Admin: `components/approvals/SentByMe.tsx` above "Decided by you". Tests:
+  `tests/approvalsSent.test.ts`.
 
