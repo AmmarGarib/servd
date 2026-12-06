@@ -378,11 +378,9 @@ export const pages: PageDefault[] = [
       { variant: 'flipd.specHero' },
       { variant: 'flipd.checker' },
       { variant: 'flipd.lineup' },
+      // Four screens, one per scroll (owner, 2026-12-06): hero, line-up, how, footer. Visit, other kitchens and
+      // the sign-off stay in the catalogue for the owner to add back.
       { variant: 'flipd.how' },
-      { variant: 'flipd.visit' },
-      { variant: 'flipd.checker' },
-      { variant: 'flipd.crossBrand' },
-      { variant: 'flipd.signOff' },
       { variant: 'flipd.checker' },
     ],
   },

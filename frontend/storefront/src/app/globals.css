@@ -1103,11 +1103,10 @@ html:has(.simmer-page) {
 /* Landed: the hero is one screen, and the page moves a section per scroll. */
 .flipd-page .flipd-spec.is-done { height: 100vh; height: 100svh; }
 .flipd-page .flipd-spec.is-done .flipd-spec-pin { height: 100%; }
-html.flipd-snap { scroll-snap-type: y mandatory; }
-html.flipd-snap .flipd-page:not(.flipd-page--strip),
-html.flipd-snap footer { scroll-snap-align: start; scroll-snap-stop: always; scroll-margin-top: 64px; }
-html.flipd-snap .flipd-page:has(> .flipd-spec) { scroll-margin-top: 0; }
-@media (prefers-reduced-motion: reduce) { html.flipd-snap { scroll-snap-type: none; } }
+/* The page is paged by SpecHero (one screen per wheel notch / swipe / key), so
+   a finger never scrolls it freely. Sideways swipes still move the line-up. */
+html.flipd-snap body { touch-action: pan-x pinch-zoom; overscroll-behavior-y: none; }
+html.flipd-snap .flipd-lineup-grid { touch-action: pan-x; }
 .flipd-page .flipd-spec-pin {
   position: sticky;
   top: 0;
@@ -1665,6 +1664,43 @@ html.flipd-snap .flipd-page:has(> .flipd-spec) { scroll-margin-top: 0; }
   align-items: flex-start;
   gap: clamp(1.5rem, 4vh, 2.5rem);
 }
+/* ── Full-screen stops (owner, 2026-12-06: "3-4 sticky sections, not a freely
+   navigatable thing"). The line-up and "how it works" each fill exactly one
+   screen, so the page is hero → line-up → how → footer, a screen per scroll.
+   The line-up's cards sit in ONE row that slides sideways, so the section
+   never grows taller than the screen. */
+.flipd-page .flipd-lineup,
+.flipd-page .flipd-how {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  /* clear of the fixed brand header */
+  padding-top: 6.5rem;
+  padding-bottom: 2rem;
+}
+.flipd-page .flipd-lineup { width: 100%; }
+.flipd-page .flipd-how-inner { width: 100%; }
+.flipd-page .flipd-lineup-head { margin-bottom: clamp(1rem, 3vh, 2rem); }
+.flipd-page .flipd-lineup-grid {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin-inline: calc(clamp(1.25rem, 5vw, 3rem) * -1);
+  padding-inline: clamp(1.25rem, 5vw, 3rem);
+  scroll-padding-inline: clamp(1.25rem, 5vw, 3rem);
+  padding-bottom: 0.25rem;
+}
+.flipd-page .flipd-lineup-grid::-webkit-scrollbar { display: none; }
+.flipd-page .flipd-lineup-grid > .flipd-card {
+  flex: 0 0 clamp(13.5rem, 68vw, 17rem);
+  scroll-snap-align: start;
+}
+.flipd-page .flipd-lineup .flipd-card-photo { max-height: 34vh; max-height: 34svh; }
 .flipd-page .flipd-how-title {
   margin: 0;
   font-size: clamp(2rem, 4.6vw, 3.25rem);

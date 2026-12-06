@@ -75,37 +75,67 @@ export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
     if (!landed) return
     const el = ref.current
     if (el && el.getBoundingClientRect().top > -el.offsetHeight) window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top))
-    document.documentElement.classList.add('flipd-snap')
-    // Touch swipes follow the CSS snap points. A mouse wheel or trackpad moves too little per notch to cross one, so
-    // one wheel gesture = one section here. A section taller than the screen scrolls normally until its edge.
-    let locked = false
-    let timer = 0
-    function onWheel(e: WheelEvent) {
-      if (e.ctrlKey || Math.abs(e.deltaY) < 4 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-      const stops = Array.from(document.querySelectorAll<HTMLElement>('.flipd-page:not(.flipd-page--strip), footer'))
+    // From here the page is a few full screens and moves ONE per gesture (owner, 2026-12-06: "3-4 sticky sections,
+    // not a freely navigatable thing"). The page's own scrolling is switched off (html.flipd-snap in globals.css) and
+    // this pages it: a wheel notch, a swipe or an arrow key goes to the next stop. A stop taller than the screen
+    // (the footer on a phone) gets a second stop at its bottom, so nothing is out of reach.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const root = document.documentElement
+    root.classList.add('flipd-snap')
+    let lockedUntil = 0
+    function positions(): number[] {
       const vh = window.innerHeight
-      let i = 0
-      stops.forEach((el, k) => { if (el.getBoundingClientRect().top <= vh * 0.5) i = k })
-      const cur = stops[i]
-      if (!cur) return
-      const r = cur.getBoundingClientRect()
-      const dir = e.deltaY > 0 ? 1 : -1
-      if (dir > 0 ? r.bottom > vh + 4 : r.top < -4) return   // still inside a tall section
-      const next = stops[i + dir]
-      if (!next) return
+      const max = Math.max(0, root.scrollHeight - vh)
+      const out: number[] = []
+      document.querySelectorAll<HTMLElement>('.flipd-page:not(.flipd-page--strip), footer').forEach((node) => {
+        const r = node.getBoundingClientRect()
+        const top = r.top + window.scrollY
+        out.push(Math.min(max, top))
+        if (r.height > vh + 8) out.push(Math.min(max, top + r.height - vh))
+      })
+      return out.sort((x, y) => x - y).filter((v, k, arr) => k === 0 || v - (arr[k - 1] as number) > 8)
+    }
+    function go(dir: 1 | -1) {
+      const now = Date.now()
+      if (now < lockedUntil) return
+      const y = window.scrollY
+      const all = positions()
+      const next = dir > 0 ? all.find((v) => v > y + 8) : [...all].reverse().find((v) => v < y - 8)
+      if (next == null) return
+      lockedUntil = now + 750
+      window.scrollTo({ top: next, behavior: 'smooth' })
+    }
+    function onWheel(e: WheelEvent) {
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
       e.preventDefault()
-      if (locked) return
-      locked = true
-      // Clear of the fixed header (the same 64px as scroll-margin-top in globals.css); the hero sits under it.
-      const lead = next.querySelector('.flipd-spec') ? 0 : 64
-      window.scrollTo({ top: window.scrollY + next.getBoundingClientRect().top - lead, behavior: 'smooth' })
-      timer = window.setTimeout(() => { locked = false }, 850)
+      if (Math.abs(e.deltaY) >= 4) go(e.deltaY > 0 ? 1 : -1)
+    }
+    let sx = 0, sy = 0
+    function onTouchStart(e: TouchEvent) { const t = e.touches[0]; if (t) { sx = t.clientX; sy = t.clientY } }
+    function onTouchEnd(e: TouchEvent) {
+      const t = e.changedTouches[0]
+      if (!t) return
+      const dy = sy - t.clientY, dx = sx - t.clientX
+      if (Math.abs(dy) > 36 && Math.abs(dy) > Math.abs(dx)) go(dy > 0 ? 1 : -1)
+    }
+    function onKey(e: KeyboardEvent) {
+      const el = e.target as HTMLElement | null
+      if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return
+      const down = e.key === 'ArrowDown' || e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey)
+      const up = e.key === 'ArrowUp' || e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)
+      if (e.key === ' ' && el && /^(BUTTON|A)$/.test(el.tagName)) return
+      if (down || up) { e.preventDefault(); go(down ? 1 : -1) }
     }
     window.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('touchstart', onTouchStart, { passive: true })
+    window.addEventListener('touchend', onTouchEnd, { passive: true })
+    window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('wheel', onWheel)
-      window.clearTimeout(timer)
-      document.documentElement.classList.remove('flipd-snap')
+      window.removeEventListener('touchstart', onTouchStart)
+      window.removeEventListener('touchend', onTouchEnd)
+      window.removeEventListener('keydown', onKey)
+      root.classList.remove('flipd-snap')
     }
   }, [landed, ref])
 

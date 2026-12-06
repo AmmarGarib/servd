@@ -4228,4 +4228,10 @@ shipping.
   (`.flipd-page--strip`) are not stops.
 - **Till item tiles are squares (owner, 2026-12-06: "Make squares here").** `pos/flow/OrderScreen.tsx`: `aspect-square`
   tiles, 2 / 3 / 4 / 5 columns by width; the screen's root is `min-w-0` so it never grows wider than a phone.
+- **Flipd's home is four full screens, one per gesture (owner, 2026-12-06: "3-4 sticky sections not a freely
+  navigatable thing" — REPLACES the CSS snap note above).** Default `brand:flipd` = hero, `flipd.lineup`, `flipd.how`,
+  footer (visit, other kitchens and sign-off stay in the catalogue). Line-up and how are `min-height: 100svh`; the
+  line-up's cards are ONE sideways row. Once the burger lands, SpecHero pages the document itself (wheel, swipe,
+  arrow keys → the next stop; a stop taller than the screen gets a second stop at its bottom) and
+  `html.flipd-snap body { touch-action: pan-x pinch-zoom }` stops free finger scrolling. Reduced motion: normal scroll.
 
