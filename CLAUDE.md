@@ -4222,3 +4222,10 @@ shipping.
   auto"):** the burger follows only the first ~150px of scroll (`TRIGGER` / `REACH`), then drops and lands on real time,
   once (it stays landed on scrolling back); no patty flip, no impact circles; `flipd.gallery` is off the default page
   (still in the catalogue).
+  **One screen, then a section per scroll (owner, 2026-12-06):** once landed the hero collapses to one screen
+  (`.flipd-spec.is-done`) and `html.flipd-snap` switches on: CSS snap points for touch, and SpecHero's wheel handler moves
+  one section per wheel gesture (a section taller than the screen scrolls normally to its edge). Checker strips
+  (`.flipd-page--strip`) are not stops.
+- **Till item tiles are squares (owner, 2026-12-06: "Make squares here").** `pos/flow/OrderScreen.tsx`: `aspect-square`
+  tiles, 2 / 3 / 4 / 5 columns by width; the screen's root is `min-w-0` so it never grows wider than a phone.
+

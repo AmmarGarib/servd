@@ -36,7 +36,7 @@ export function FlipdChecker({ fields }: SectionProps) {
     ? undefined
     : { height: `${size}px`, backgroundSize: `${size}px ${size}px` }
   return (
-    <div className="flipd-page">
+    <div className="flipd-page flipd-page--strip">
       <div aria-hidden className="flipd-checker" {...(style && { style })} />
     </div>
   )

@@ -298,8 +298,8 @@ export function OrderScreen({ conceptId, brand, categories, menuLoading, onMenu,
 
   const gridItems = results
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1">
         {/* Left — search, tabs, items */}
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center gap-2 border-b border-kds-border bg-kds-card px-3 py-2">
@@ -340,15 +340,16 @@ export function OrderScreen({ conceptId, brand, categories, menuLoading, onMenu,
                 <button type="button" onClick={() => { setResults(null); setQ(''); setCode('') }} className="flex min-h-11 items-center gap-1 px-2 font-semibold text-kds-text"><X size={16} aria-hidden="true" /> Clear search</button>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-              {menuLoading && Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="min-h-[88px] animate-pulse rounded-lg bg-kds-border/40" />)}
+            {/* Square tiles (owner, 2026-12-06: "Make squares here"). */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+              {menuLoading && Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="aspect-square animate-pulse rounded-lg bg-kds-border/40" />)}
               {gridItems
                 ? gridItems.map((r) => {
                     const item = menuItems.get(r.id)
                     return (
                       <button key={r.id} type="button" onClick={() => tap(item, r.name)} aria-disabled={!r.isAvailable || parOut(r.id)}
-                        className={`flex min-h-[88px] flex-col items-start rounded-lg border p-3 text-left active:scale-95 ${r.isAvailable && !parOut(r.id) ? 'border-kds-border bg-kds-card hover:border-kds-green' : 'border-kds-border bg-kds-border/30 opacity-40'}`}>
-                        <span className="font-semibold leading-tight text-kds-text">{r.name}</span>
+                        className={`flex aspect-square min-w-0 flex-col items-start overflow-hidden rounded-lg border p-3 text-left active:scale-95 ${r.isAvailable && !parOut(r.id) ? 'border-kds-border bg-kds-card hover:border-kds-green' : 'border-kds-border bg-kds-border/30 opacity-40'}`}>
+                        <span className="line-clamp-3 break-words font-semibold leading-tight text-kds-text">{r.name}</span>
                         <span className="text-xs text-kds-subtext">{r.itemCode ? `${r.itemCode} · ` : ''}{r.categoryName}</span>
                         {parBadge(r.id)}
                         <span className="mt-auto pt-1 text-sm font-bold text-kds-green">{fmtPkrWhole(r.priceCents)}</span>
@@ -358,9 +359,9 @@ export function OrderScreen({ conceptId, brand, categories, menuLoading, onMenu,
                 : currentCategory?.items.map((item) => {
                     return (
                       <button key={item.id} type="button" onClick={() => tap(item)} aria-disabled={!item.isAvailable || parOut(item.id)}
-                        className={`flex min-h-[88px] flex-col items-start rounded-lg border p-3 text-left active:scale-95 ${item.isAvailable && !parOut(item.id) ? 'border-kds-border bg-kds-card hover:border-kds-green' : 'border-kds-border bg-kds-border/30 opacity-40'}`}>
-                        {item.imageUrl && <img src={item.imageUrl} alt="" className="mb-2 h-12 w-full rounded object-cover" />}
-                        <span className="font-semibold leading-tight text-kds-text">{item.name}</span>
+                        className={`flex aspect-square min-w-0 flex-col items-start overflow-hidden rounded-lg border p-3 text-left active:scale-95 ${item.isAvailable && !parOut(item.id) ? 'border-kds-border bg-kds-card hover:border-kds-green' : 'border-kds-border bg-kds-border/30 opacity-40'}`}>
+                        {item.imageUrl && <img src={item.imageUrl} alt="" className="mb-2 min-h-0 w-full flex-1 rounded object-cover" />}
+                        <span className="line-clamp-3 break-words font-semibold leading-tight text-kds-text">{item.name}</span>
                         {item.itemCode && <span className="text-xs text-kds-subtext">{item.itemCode}</span>}
                         <span className="mt-auto pt-1 text-sm font-bold text-kds-green">{fmtPkrWhole(item.priceCents)}</span>
                         {!item.isAvailable && !parOut(item.id) ? <span className="mt-1 text-xs font-bold text-kds-red">86&apos;d</span> : parBadge(item.id)}

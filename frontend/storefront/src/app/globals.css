@@ -1100,6 +1100,14 @@ html:has(.simmer-page) {
   /* Capped in pixels as well as vh: a wheel notch is 100px on every monitor. */
   height: calc(100vh + min(45vh, 420px));
 }
+/* Landed: the hero is one screen, and the page moves a section per scroll. */
+.flipd-page .flipd-spec.is-done { height: 100vh; height: 100svh; }
+.flipd-page .flipd-spec.is-done .flipd-spec-pin { height: 100%; }
+html.flipd-snap { scroll-snap-type: y mandatory; }
+html.flipd-snap .flipd-page:not(.flipd-page--strip),
+html.flipd-snap footer { scroll-snap-align: start; scroll-snap-stop: always; scroll-margin-top: 64px; }
+html.flipd-snap .flipd-page:has(> .flipd-spec) { scroll-margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { html.flipd-snap { scroll-snap-type: none; } }
 .flipd-page .flipd-spec-pin {
   position: sticky;
   top: 0;

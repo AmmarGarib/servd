@@ -15,7 +15,7 @@
 //
 // The copy and the Order button are on screen from the first frame: a visitor never has to scroll to order.
 
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
 import { useScrollProgress } from '../../components/kinetic/motionHooks'
 import { formatBrandName } from '../../lib/concept'
 import type { SectionProps } from '../types'
@@ -68,6 +68,46 @@ export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
   // Once it has landed it stays landed: scrolling back up never replays or rewinds it.
   const [landed, setLanded] = useState(false)
   useEffect(() => { if (past) setLanded(true) }, [past])
+  // Then the hero is ONE screen and the page moves a section per scroll (owner, 2026-12-06: "have it end … as a
+  // section, then go to next section on next scrolling"). The spare scroll that started the drop is given back in the
+  // same frame (the pin was stuck to the top, so nothing moves on screen), and section snapping switches on.
+  useLayoutEffect(() => {
+    if (!landed) return
+    const el = ref.current
+    if (el && el.getBoundingClientRect().top > -el.offsetHeight) window.scrollTo(0, Math.max(0, window.scrollY + el.getBoundingClientRect().top))
+    document.documentElement.classList.add('flipd-snap')
+    // Touch swipes follow the CSS snap points. A mouse wheel or trackpad moves too little per notch to cross one, so
+    // one wheel gesture = one section here. A section taller than the screen scrolls normally until its edge.
+    let locked = false
+    let timer = 0
+    function onWheel(e: WheelEvent) {
+      if (e.ctrlKey || Math.abs(e.deltaY) < 4 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      const stops = Array.from(document.querySelectorAll<HTMLElement>('.flipd-page:not(.flipd-page--strip), footer'))
+      const vh = window.innerHeight
+      let i = 0
+      stops.forEach((el, k) => { if (el.getBoundingClientRect().top <= vh * 0.5) i = k })
+      const cur = stops[i]
+      if (!cur) return
+      const r = cur.getBoundingClientRect()
+      const dir = e.deltaY > 0 ? 1 : -1
+      if (dir > 0 ? r.bottom > vh + 4 : r.top < -4) return   // still inside a tall section
+      const next = stops[i + dir]
+      if (!next) return
+      e.preventDefault()
+      if (locked) return
+      locked = true
+      // Clear of the fixed header (the same 64px as scroll-margin-top in globals.css); the hero sits under it.
+      const lead = next.querySelector('.flipd-spec') ? 0 : 64
+      window.scrollTo({ top: window.scrollY + next.getBoundingClientRect().top - lead, behavior: 'smooth' })
+      timer = window.setTimeout(() => { locked = false }, 850)
+    }
+    window.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      window.removeEventListener('wheel', onWheel)
+      window.clearTimeout(timer)
+      document.documentElement.classList.remove('flipd-snap')
+    }
+  }, [landed, ref])
 
   const brandName = formatBrandName(ctx.concept?.name ?? 'flipd')
   const mark = str(fields.mark).trim() || brandName
@@ -100,11 +140,12 @@ export function FlipdSpecHeroSection({ fields, ctx }: SectionProps) {
   const stack = parts.reduce((s, p) => s + p.h, 0) + Math.max(0, n - 1) * (GAP - TIGHT)
 
   // 0 at the top, 1 on the ground. A touch of acceleration, but it still "goes down with the scroll".
-  const f = `max(0, min(${REACH}, var(--scroll-progress, 0) * ${(REACH / TRIGGER).toFixed(4)}))`
+  // Fixed once it lets go, so the drop starts from where the scroll left it.
+  const f = landed ? String(REACH) : `max(0, min(${REACH}, var(--scroll-progress, 0) * ${(REACH / TRIGGER).toFixed(4)}))`
 
   return (
     <div className="flipd-page">
-      <section ref={ref} className="flipd-spec" aria-label={ariaLabel}>
+      <section ref={ref} className={`flipd-spec${landed ? ' is-done' : ''}`} aria-label={ariaLabel}>
         <h1 className="sr-only">{heading}</h1>
         <div className={`flipd-spec-pin${landed ? ' is-landed' : ''}`}>
 
