@@ -217,8 +217,7 @@ function NavLinks({
 
   // The "Me" pages only show when they have something for this login: My team
   // when people report to you (or you add logins for your workspace),
-  // Approvals when you have a team or anything is waiting on you (and the CEO
-  // section does not already list it for you), My HR when your login is
+  // Approvals for everyone (unless the CEO section already lists it for you), My HR when your login is
   // linked to an employee record.
   const { data: team } = useTeam()
   const personalItems: NavItem[] = useMemo(() => {
@@ -226,7 +225,8 @@ function NavLinks({
     const addsLogins = me?.role !== 'admin' && (me?.childRoles?.length ?? 0) > 0
     const show: Record<string, boolean> = {
       '/team': hasTeam || addsLogins,
-      '/ceo/approvals': !allowedModules.has('approvals') && (hasTeam || isDelegate || approvalsWaiting > 0 || (team?.pendingApprovals ?? 0) > 0),
+      // Always there (owner, 2026-12-06): the page also lists what YOU sent that is still waiting, and what you decided.
+      '/ceo/approvals': !allowedModules.has('approvals'),
       '/hr/me': Boolean(team?.me),
       // Interns' and designers' own progress (owner, 2026-11-03): marketing logins only.
       '/marketing/progress': me?.role === 'marketing' || me?.role === 'brand_manager',
