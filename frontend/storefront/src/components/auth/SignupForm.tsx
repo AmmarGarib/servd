@@ -186,7 +186,13 @@ export function SignupForm({
     try {
       const data = await res.json().catch(() => null) as ({ token?: string; customer?: { id: string } } & ApiErrorBody) | null
       if (!res.ok) {
-        if (res.status === 409 || data?.error?.code === 'EMAIL_TAKEN') {
+        if (data?.error?.code === 'PHONE_TAKEN') {
+          // The NUMBER is the one already in use (owner, 2026-12-07: a new email with an old number said "email
+          // already exists"). Say so, and offer sign-in.
+          setEmailTaken(true)
+          setError('This phone number already has a servd account. Sign in to it, or use a different number.')
+          setStep('details')
+        } else if (res.status === 409 || data?.error?.code === 'EMAIL_TAKEN') {
           setEmailTaken(true)
           setError('An account with this email already exists.')
           setStep('details')
