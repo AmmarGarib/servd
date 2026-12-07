@@ -5,6 +5,7 @@
 // library (LibraryPanel in pick mode).
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { LibraryPanel, type LibraryAsset } from './LibraryPanel'
@@ -135,8 +136,11 @@ export function LibraryPickerModal({ kinds, title, onPick, onClose }: {
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
   useDialog(panelRef, { onClose }) // Escape, focus trap, focus back to the opener
-  return (
-    <div className="fixed inset-0 z-50 bg-secondary/50 flex items-center justify-center p-4" onClick={onClose}>
+  // On <body>, not inside the editor's side panel: that panel is its own layer, so a pop-up left
+  // inside it opened UNDER the live preview next to it (the kit editor's logo picker was unusable).
+  if (typeof document === 'undefined') return null
+  return createPortal(
+    <div className="fixed inset-0 z-[80] bg-secondary/50 flex items-center justify-center p-4" onClick={onClose}>
       <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} className="s-card w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col outline-none" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-3 border-b border-s-border flex items-center justify-between">
           <h2 className="text-sm font-bold text-s-text">{title}</h2>
@@ -146,7 +150,8 @@ export function LibraryPickerModal({ kinds, title, onPick, onClose }: {
           <LibraryPanel mode="pick" kinds={kinds} onPick={(a) => { onPick(a); onClose() }} />
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
