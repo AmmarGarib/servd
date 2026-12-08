@@ -2171,6 +2171,14 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   finance only Bills, Payments and Aging (`useApOnly`); sidebar Accounting →
   "Supplier bills & payments". A payment or due date that is not a date is 422
   `INVALID_DATE`.
+- **Finance adds and edits suppliers (owner, 2026-12-08: "Allow finance to add suppliers and supplier bills" — REPLACES
+  "the supplier master stays closed to finance").** `POST /procurement/suppliers` and `PATCH /procurement/suppliers/:id`
+  admit `SUPPLIER_WRITERS` (the buying team + finance) behind `requireApWriterModule` (finance needs `accounting`, every
+  other role `procurement`); GATED_PREFIXES admits either module on `/procurement/suppliers` and
+  `/procurement/supplier-masters`. Finance also sets a supplier's opening balance and its date (a payables figure);
+  moving a supplier to another company, renaming a servd supplier, merging and deleting keep their own rules. Another
+  company's supplier is 404. Admin: finance's Procurement page has the Suppliers tab and "+ New supplier…" in the PO
+  form. Tests: `tests/apFinanceFinal.test.ts`, `tests/accessControl.test.ts`.
 - **PO → GRN workflow (owner, 2026-11-05; REPLACES the buyer → finance → CEO PO chain of 2026-11-03).** Contract:
   header of `backend/src/modules/procurement/poWorkflow.ts` (routes `poWorkflowRoutes.ts`). Requester raises → submit
   → `pending_approval` (the CEO only; return → draft / reject → cancelled, note ≥10 — 422 `NOTE_REQUIRED`) → the CEO

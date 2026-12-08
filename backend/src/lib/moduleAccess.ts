@@ -633,8 +633,10 @@ const GATED_PREFIXES: Array<{ prefix: string; anyOf: string[]; readAnyOf?: strin
   { prefix: '/procurement/buyers',          anyOf: ['procurement'], readAnyOf: ['procurement', 'accounting'] },
   { prefix: '/procurement/my-tasks',        anyOf: ['procurement', 'accounting'] },
   // 'capital' reads the supplier picker (?view=picker) of the OpEx / CapEx
-  // forms (vendor, filer status, WHT section); adding a supplier stays procurement.
-  { prefix: '/procurement/suppliers',       anyOf: ['procurement'], readAnyOf: ['procurement', 'accounting', 'capital'] },
+  // forms (vendor, filer status, WHT section). Finance adds and edits suppliers with 'accounting' (owner, 2026-12-08);
+  // the routes' own requireApWriterModule keeps every other role to 'procurement'.
+  { prefix: '/procurement/suppliers',        anyOf: ['procurement', 'accounting'], readAnyOf: ['procurement', 'accounting', 'capital'] },
+  { prefix: '/procurement/supplier-masters', anyOf: ['procurement', 'accounting'] },
   { prefix: '/procurement',   anyOf: ['procurement'] },
   { prefix: '/reconciliation', anyOf: ['reconciliation'] },
   { prefix: '/gift-cards',    anyOf: ['gift_cards'] },

@@ -188,9 +188,10 @@ describe('module defaults after the CEO section (D2) and the approvals inbox (D3
     await ok('/api/v1/procurement/grni', { role: 'finance' })
     await ok('/api/v1/procurement/grni/l1/write-off', { role: 'finance' }, 'POST')
     await no('/api/v1/procurement/grni', { role: 'foh_management' })
-    // Supplier picker: 'capital' reads it; adding a supplier stays procurement.
+    // Supplier picker: 'capital' reads it; finance adds a supplier with 'accounting' (owner, 2026-12-08).
     await ok('/api/v1/procurement/suppliers?view=picker', { role: 'finance', moduleDeny: ['accounting'] })
-    await no('/api/v1/procurement/suppliers', { role: 'finance' }, 'POST')
+    await ok('/api/v1/procurement/suppliers', { role: 'finance' }, 'POST')
+    await no('/api/v1/procurement/suppliers', { role: 'finance', moduleDeny: ['accounting'] }, 'POST')
 
     // Emergency overrides.
     for (const role of ['foh_management', 'boh_management', 'fnb_manager', 'management']) {

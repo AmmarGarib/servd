@@ -170,14 +170,23 @@ describe('finance records supplier bills, credit notes and payments (item 15)', 
     expect((await call('finB', 'POST', '/api/v1/procurement/payments', { supplierId: supB, paymentDate: day(0), method: 'cash', amountCents: 1_000 })).statusCode).toBe(201)
   })
 
-  it('finance without accounting, a manager without procurement and a cashier are refused; finance raises POs but never edits suppliers', async () => {
+  it('finance without accounting, a manager without procurement and a cashier are refused; finance raises POs and adds suppliers', async () => {
     expect((await call('finNoAcct', 'POST', '/api/v1/procurement/bills', expenseBill(supA, `F-3-${RUN}`, 1_000))).statusCode).toBe(403)
     expect((await call('mgrNoProc', 'POST', '/api/v1/procurement/bills', expenseBill(supA, `F-4-${RUN}`, 1_000))).statusCode).toBe(403)
     expect((await call('cashier', 'POST', '/api/v1/procurement/payments', { supplierId: supA, paymentDate: day(0), method: 'cash', amountCents: 1 })).statusCode).toBe(403)
     // Finance raises POs (owner, 2026-11-10) — an empty PO is a plain validation refusal, not a role one.
     expect((await call('finA', 'POST', '/api/v1/procurement/purchase-orders', { supplierId: supA, lines: [] })).statusCode).toBe(400)
     expect((await call('finNoAcct', 'POST', '/api/v1/procurement/purchase-orders', { supplierId: supA, lines: [] })).statusCode).toBe(403)
-    expect((await call('finA', 'POST', '/api/v1/procurement/suppliers', { name: 'x' })).statusCode).toBe(403)
+    // Finance adds and edits suppliers with 'accounting' (owner, 2026-12-08): in its ACTIVE company; never another company's.
+    expect((await call('finNoAcct', 'POST', '/api/v1/procurement/suppliers', { name: `Fin NoAcct ${RUN}` })).statusCode).toBe(403)
+    expect((await call('mgrNoProc', 'POST', '/api/v1/procurement/suppliers', { name: `Mgr NoProc ${RUN}` })).statusCode).toBe(403)
+    const made = await call('finA', 'POST', '/api/v1/procurement/suppliers', { name: `Fin Supplier ${RUN}`, ntn: '8238952-1' })
+    expect(made.statusCode, made.body).toBe(201)
+    expect((await prisma.supplier.findUniqueOrThrow({ where: { id: made.json().id } })).tenantId).toBe(A)
+    expect((await call('finA', 'PATCH', `/api/v1/procurement/suppliers/${made.json().id}`, { phone: '0305-3999769' })).statusCode).toBe(200)
+    const foreign = await prisma.supplier.create({ data: { name: `Other Co Supplier ${RUN}`, tenantId: B } })
+    expect((await call('finA', 'PATCH', `/api/v1/procurement/suppliers/${foreign.id}`, { phone: '0300-0000000' })).statusCode).toBe(404)
+    expect((await call('finA', 'POST', '/api/v1/procurement/bills', expenseBill(made.json().id, `F-NS-${RUN}`, 1_000))).statusCode).toBe(201)
   })
 })
 
@@ -283,7 +292,7 @@ describe('the opening date cannot move under a posted opening balance (gate)', (
     expect(moved.statusCode, moved.body).toBe(409)
     expect(moved.json().error.code).toBe('OPENING_DATE_LOCKED')
     // Company B's finance never reaches it.
-    expect((await call('finB', 'PATCH', `/api/v1/procurement/suppliers/${sup}`, { openingBalanceDate: newDay })).statusCode).toBe(403)
+    expect((await call('finB', 'PATCH', `/api/v1/procurement/suppliers/${sup}`, { openingBalanceDate: newDay })).statusCode).toBe(404)
     // Zero it (reversal at the old date), then the new date + amount.
     expect((await call('ceo', 'PATCH', `/api/v1/procurement/suppliers/${sup}`, { openingBalanceCents: 0 })).statusCode).toBe(200)
     const ok = await call('ceo', 'PATCH', `/api/v1/procurement/suppliers/${sup}`, { openingBalanceDate: newDay, openingBalanceCents: 2_500 })

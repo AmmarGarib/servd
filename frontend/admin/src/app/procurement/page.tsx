@@ -322,7 +322,8 @@ function useCanWriteAp(): boolean {
 }
 
 // Finance raises its own POs too (owner, 2026-11-10: "Allow finance to create POs").
-const AP_ONLY_TABS: readonly Tab[] = ['tasks', 'pos', 'grns', 'bills', 'payments', 'aging', 'report']
+// …and adds / edits suppliers (owner, 2026-12-08).
+const AP_ONLY_TABS: readonly Tab[] = ['tasks', 'pos', 'grns', 'bills', 'payments', 'suppliers', 'aging', 'report']
 
 export default function ProcurementPage() {
   const qc = useQueryClient()
@@ -1011,8 +1012,6 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
   })
 
   const { data: servd = [] } = useServdSuppliers()
-  // Finance raises POs but never edits the supplier master (owner, 2026-11-10): no "+ New supplier" for it.
-  const isFinance = useAuthStore((st) => st.user?.role) === 'finance'
   // The company the PO is raised in — a field like Supplier and Buyer (owner, 2026-11-17: "can't u guys just add a header
   // for company the same way there is for supplier and buyer"). It drives the supplier, buyer and item lists and pins
   // the save to that company (x-servd-active-tenant), so a PO never lands in another company by its supplier.
@@ -1186,7 +1185,7 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
               return <option key={m.id} value={v}>{m.name}</option>
             })}
             {suppliers.filter((s) => s.id === supplierId && !servd.some((m) => m.companySupplierId === s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            {!isFinance && <option value="__new">+ New supplier…</option>}
+            <option value="__new">+ New supplier…</option>
           </Select>
         </Field>
         {newSupplier && (

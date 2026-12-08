@@ -113,6 +113,8 @@ export async function requireApWriterModule(req: FastifyRequest): Promise<void> 
   return managerProcurement(req)
 }
 const apWrite = { preHandler: [requireAuth(...AP_WRITERS), requireApWriterModule] }
+/** Who adds and edits a company's suppliers: the buying team and finance (owner, 2026-12-08). */
+const SUPPLIER_WRITERS = Array.from(new Set([...PROCUREMENT_TEAM, 'finance'])) as UserRole[]
 
 const PO_TYPE: ApprovalType = 'purchase_order'
 
@@ -382,6 +384,11 @@ export async function procurementRoutes(fastify: FastifyInstance) {
     existing: { openingBalanceCents: DbMoney; openingBalanceDate: Date | null; tenantId: string | null } | null,
   ) => {
     if ((MANAGERS as string[]).includes(req.staffUser!.role)) return
+    // Finance (already held to 'accounting' by the route) sets what a supplier was owed at go-live — it is a payables
+    // figure (owner, 2026-12-08). Moving a supplier to another company stays a manager's.
+    const finance = req.staffUser!.role === 'finance'
+    if (finance && !(existing && body.tenantId !== undefined && body.tenantId !== existing.tenantId)) return
+    if (finance) throw new ForbiddenError('Only a manager can move a supplier to another company.')
     if (body.openingBalanceCents !== undefined && body.openingBalanceCents !== toCents(existing?.openingBalanceCents ?? 0)) {
       throw new ForbiddenError('Only a manager can set a supplier\'s opening balance.')
     }
@@ -394,7 +401,10 @@ export async function procurementRoutes(fastify: FastifyInstance) {
     }
   }
 
-  fastify.post('/suppliers', { preHandler: requireAuth(...PROCUREMENT_TEAM) }, async (req, reply) => {
+  // Finance adds and edits suppliers too (owner, 2026-12-08: "Allow finance to add suppliers and supplier bills" —
+  // REPLACES "the supplier master stays procurement's"): finance needs 'accounting', every other role 'procurement'
+  // (requireApWriterModule). Renaming a servd supplier and deleting one keep their own rules.
+  fastify.post('/suppliers', { preHandler: [requireAuth(...SUPPLIER_WRITERS), requireApWriterModule] }, async (req, reply) => {
     const body = z.object({
       name:                z.string().min(1),
       phone:               z.string().optional(),
@@ -472,7 +482,7 @@ export async function procurementRoutes(fastify: FastifyInstance) {
 
   fastify.patch<{ Params: { id: string } }>(
     '/suppliers/:id',
-    { preHandler: requireAuth(...PROCUREMENT_TEAM) },
+    { preHandler: [requireAuth(...SUPPLIER_WRITERS), requireApWriterModule] },
     async (req) => {
       const existing = await findSupplierInScope(req, req.params.id, 'write')
       const body = z.object({
