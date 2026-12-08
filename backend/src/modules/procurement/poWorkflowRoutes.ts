@@ -15,6 +15,7 @@
 //   POST /grns/:id/finance-pass {note?}        finance (accounting) — never the requester / buyer
 //   POST /grns/:id/return       {note ≥10}     finance at finance_review, the CEO at either step → buyer_fix
 //   POST /grns/:id/resubmit     {invoiceNumber?, invoiceDate?, lines?, note?}   the buyer (or the CEO)
+//   PUT  /grns/:id/tax          {taxCents, taxAuthority?, reason?}   finance / the CEO — the invoice's sales tax
 //   POST /grns/:id/approve                     the CEO → the supplier bill
 //
 // Company: every id is resolved in the caller's companies first (another company's → 404).
@@ -38,7 +39,7 @@ import { AP_READERS } from './routes.js'
 import {
   setPoBuyer, completePo, confirmReceipt, rejectReceipt, grnFinancePass, grnReturn, grnPullBack, grnResubmit, approveGrn, myTasks,
   assertNote, PO_FILE_OWNER,
-  setGrnLineExpense, undoGrn, rebillGrn,
+  setGrnLineExpense, undoGrn, rebillGrn, setGrnTax,
 } from './poWorkflow.js'
 
 type GuardPo = (req: FastifyRequest, poId: string) => Promise<{ id: string; status: string; createdBy: string | null; supplier: { tenantId: string | null } }>
@@ -405,6 +406,28 @@ export async function registerPoWorkflowRoutes(fastify: FastifyInstance, deps: {
       metadata: { reason: assertNote(body.reason), grnNumber: r.grnNumber, payBackVoucher: r.payBackVoucher?.number ?? null, cancelledVouchers: r.cancelledVouchers.map((v) => v.number), actorRole: req.staffUser!.role },
     })
     return { id: r.id, supplierBillId: r.supplierBillId, billNumber: r.billNumber, totalCents: r.totalCents, payBackVoucher: r.payBackVoucher, cancelledVouchers: r.cancelledVouchers }
+  })
+
+  // The invoice's sales tax is finance's (owner, 2026-12-08) — poWorkflow.ts setGrnTax: set at finance's check, or
+  // corrected DOWN on an approved GRN while its pay-back voucher is unpaid (a tax credit note; the voucher follows).
+  // Finance holding `accounting` or the CEO; a member of the GRN's company (else 404).
+  fastify.put<{ Params: { id: string } }>('/grns/:id/tax', { preHandler: requireAuth('finance', 'admin') }, async (req) => {
+    const head = await guardGrn(req, req.params.id, 'write')
+    if (!head.tenantId || !(req.staffUser!.memberTenantIds ?? []).includes(head.tenantId)) throw new NotFoundError('GoodsReceipt', req.params.id)
+    if (req.staffUser!.role === 'finance') await financeAccounting(req)
+    const body = z.object({
+      taxCents: zMoneyCents('The sales tax'),
+      taxAuthority: z.enum(TAX_AUTHORITY_KEYS).nullable().optional(),
+      reason: z.string().max(500).nullable().optional(),
+    }).parse(req.body ?? {})
+    const r = await setGrnTax(req.params.id, actorOf(req), body)
+    await audit({
+      category: 'accounting', action: r.afterApproval ? 'grn.tax_corrected' : 'grn.tax_set', entity: 'GoodsReceipt', entityId: r.id,
+      userId: req.staffUser!.id, userEmail: req.staffUser!.email ?? null, tenantId: r.tenantId,
+      before: { taxCents: r.taxFromCents }, after: { taxCents: r.taxCents },
+      metadata: { grnNumber: r.grnNumber, afterApproval: r.afterApproval, creditNote: r.creditNote?.number ?? null, voucher: r.voucher ? { number: r.voucher.number, from: r.voucher.fromCents, to: r.voucher.amountCents, cancelled: r.voucher.cancelled } : null, ...(body.reason?.trim() ? { reason: body.reason.trim() } : {}), actorRole: req.staffUser!.role },
+    })
+    return { id: r.id, afterApproval: r.afterApproval, taxFromCents: r.taxFromCents, taxCents: r.taxCents, creditNote: r.creditNote, voucher: r.voucher }
   })
 
   fastify.post<{ Params: { id: string } }>('/grns/:id/resubmit', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {

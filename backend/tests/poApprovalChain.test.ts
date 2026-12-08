@@ -43,8 +43,15 @@ async function mkUser(key: string, role: UserRole, tenants: string[]) {
   })
   U[key] = { id: u.id, name: u.name, email: u.email!, role: u.role }
 }
-const call = (key: string, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
+const rawCall = (key: string, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
   app.inject({ method, url: `/api/v1${url}`, headers: { authorization: `Bearer ${issueStaffSession(U[key]!).accessToken}` }, ...(payload !== undefined && { payload: payload as object }) })
+/** Finance gives the invoice's sales tax at its check (owner, 2026-12-08). A finance pass in these tests stands for
+ *  "finance looked and the invoice carries none" unless the test set a figure first; rawCall skips that. */
+const call = async (key: string, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => {
+  const m = method === 'POST' ? /^\/procurement\/grns\/([^/]+)\/finance-pass$/.exec(url) : null
+  if (m) await prisma.goodsReceipt.updateMany({ where: { id: m[1], invoiceTaxCents: null }, data: { invoiceTaxCents: 0 } })
+  return rawCall(key, method, url, payload)
+}
 const code = (r: { json(): unknown }) => (r.json() as { error?: { code?: string } }).error?.code
 
 async function entryLines(reference: string, tenantId = T.A) {
@@ -581,22 +588,34 @@ describe('the requester sends it back; a partial delivery makes a second GRN', (
     expect(new Set(grns.map((g) => g.grnNumber)).size).toBe(2)
   })
 
-  it("the invoice's sales tax: entered by the buyer, carried onto the GRN, billed as input tax of that authority", async () => {
+  it("the invoice's sales tax is finance's: the buyer's figure is ignored, finance must enter it, billed as input tax of that authority", async () => {
     const po = await chefPo()
     await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/submit`)
     await call('ceoA', 'POST', `/procurement/purchase-orders/${po.id}/approve`, { payByCash: false })
     await upload('buyerA', po.id)
     expect((await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-TX`, invoiceDate: today(), taxCents: -1 })).statusCode).toBe(400)
-    const c = await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-TX`, invoiceDate: today(), taxCents: 1_700, taxAuthority: 'srb' })
+    // The buyer types a figure in the tax box (an old screen): it is NOT taken.
+    const c = await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-TX`, invoiceDate: today(), taxCents: 120_300, taxAuthority: 'srb' })
     expect(c.statusCode, c.body).toBe(200)
     const cf = await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: po.lines.map((l) => ({ poLineId: l.id, quantityReceived: l.quantityOrdered })) })
     expect(cf.statusCode, cf.body).toBe(201)
     const grnId2 = cf.json().grn.id as string
+    expect(await prisma.goodsReceipt.findUniqueOrThrow({ where: { id: grnId2 } })).toMatchObject({ invoiceTaxCents: null, invoiceTaxAuthority: null })
+    // Finance cannot pass it without the tax; the buyer cannot set it; another company never sees it.
+    expect(code(await rawCall('finA', 'POST', `/procurement/grns/${grnId2}/finance-pass`))).toBe('TAX_REQUIRED')
+    expect((await call('buyerA', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_700 })).statusCode).toBe(403)
+    expect((await call('finB', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_700 })).statusCode).toBe(404)
+    const set = await call('finA', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_700, taxAuthority: 'srb' })
+    expect(set.statusCode, set.body).toBe(200)
+    expect(set.json()).toMatchObject({ afterApproval: false, taxFromCents: null, taxCents: 1_700 })
+    // Returned to the buyer: his resubmit never moves the tax.
+    await call('finA', 'POST', `/procurement/grns/${grnId2}/return`, { note: 'The invoice number is not the one on the bill' })
+    expect((await call('buyerA', 'POST', `/procurement/grns/${grnId2}/resubmit`, { taxCents: 99_900, taxAuthority: 'fbr' })).statusCode).toBe(200)
     expect(await prisma.goodsReceipt.findUniqueOrThrow({ where: { id: grnId2 } })).toMatchObject({ invoiceTaxCents: 1_700, invoiceTaxAuthority: 'srb' })
-    // Finance sends it back; the buyer corrects the tax.
-    await call('finA', 'POST', `/procurement/grns/${grnId2}/return`, { note: 'Tax on the invoice is PKR 18, not 17' })
-    expect((await call('buyerA', 'POST', `/procurement/grns/${grnId2}/resubmit`, { taxCents: 1_800 })).statusCode).toBe(200)
-    expect((await call('finA', 'POST', `/procurement/grns/${grnId2}/finance-pass`)).statusCode).toBe(200)
+    expect((await call('finA', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_800 })).statusCode).toBe(200)
+    expect((await rawCall('finA', 'POST', `/procurement/grns/${grnId2}/finance-pass`)).statusCode).toBe(200)
+    // With the CEO: finance pulls it back first; the CEO may still change it.
+    expect(code(await call('finA', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_900 }))).toBe('PULL_BACK_FIRST')
     const ap = await call('ceoA', 'POST', `/procurement/grns/${grnId2}/approve`)
     expect(ap.statusCode, ap.body).toBe(200)
     const bill = await prisma.supplierBill.findUniqueOrThrow({ where: { id: ap.json().supplierBillId } })
@@ -604,6 +623,56 @@ describe('the requester sends it back; a partial delivery makes a second GRN', (
     expect(Number(bill.totalCents)).toBe(Number(bill.subtotalCents) + 1_800)
     const je = await prisma.journalEntry.findFirstOrThrow({ where: { tenantId: T.A, reference: `supplier.bill:${bill.id}` }, include: { lines: { include: { account: { select: { code: true } } } } } })
     expect(je.lines.filter((l) => l.account.code === '1322' && l.type === 'debit').reduce((s, l) => s + Number(l.amountCents), 0)).toBe(1_800)
+  })
+
+  it('an approved GRN with an UNPAID pay-back: finance corrects the sales tax down → a tax credit note, the voucher follows the bill', async () => {
+    const po = await chefPo()
+    await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/submit`)
+    expect((await call('ceoA', 'POST', `/procurement/purchase-orders/${po.id}/approve`, { payByCash: true })).statusCode).toBe(200)
+    await upload('buyerA', po.id)
+    expect((await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-FTX`, invoiceDate: today() })).statusCode).toBe(200)
+    const cf = await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: po.lines.map((l) => ({ poLineId: l.id, quantityReceived: l.quantityOrdered })) })
+    const grn = cf.json().grn.id as string
+    expect((await call('finA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 120_300, taxAuthority: 'srb' })).statusCode).toBe(200)
+    expect((await call('finA', 'POST', `/procurement/grns/${grn}/finance-pass`)).statusCode).toBe(200)
+    const ap = await call('ceoA', 'POST', `/procurement/grns/${grn}/approve`)
+    expect(ap.statusCode, ap.body).toBe(200)
+    const billId = ap.json().supplierBillId as string
+    const items = Number((await prisma.supplierBill.findUniqueOrThrow({ where: { id: billId } })).subtotalCents)
+    const pb = await prisma.cashVoucher.findUniqueOrThrow({ where: { reimbursesBillId: billId } })
+    expect([pb.status, pb.amountCents]).toEqual(['approved', items + 120_300])
+    const before = (await call('finA', 'GET', `/trustops/cash-vouchers/${pb.id}`)).json()
+    expect(before.reimbursedBill.taxEdit).toMatchObject({ grnId: grn })
+
+    // Refusals: no reason, the same figure, more tax, the buyer, another company.
+    expect((await call('finA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 2_300 })).statusCode).toBe(422)
+    expect(code(await call('finA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 120_300, reason: 'The invoice number was typed as tax' }))).toBe('NOTHING_TO_CORRECT')
+    expect(code(await call('ceoA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 130_000, reason: 'The invoice number was typed as tax' }))).toBe('TAX_RAISE_NEEDS_REBILL')
+    expect((await call('buyerA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 2_300, reason: 'The invoice number was typed as tax' })).statusCode).toBe(403)
+    expect((await call('finB', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 2_300, reason: 'The invoice number was typed as tax' })).statusCode).toBe(404)
+    expect((await prisma.cashVoucher.findUniqueOrThrow({ where: { id: pb.id } })).amountCents).toBe(items + 120_300)
+
+    const fix = await call('finA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 2_300, reason: 'The invoice number was typed as tax' })
+    expect(fix.statusCode, fix.body).toBe(200)
+    expect(fix.json()).toMatchObject({ afterApproval: true, taxFromCents: 120_300, taxCents: 2_300, voucher: { number: pb.number, fromCents: items + 120_300, amountCents: items + 2_300, cancelled: false } })
+    const cn = await prisma.supplierBill.findFirstOrThrow({ where: { originalBillId: billId, kind: 'credit_note' } })
+    expect([Number(cn.subtotalCents), Number(cn.taxCents), cn.status]).toEqual([0, 118_000, 'applied'])
+    expect(await entryLines(`supplier.credit_note:${cn.id}`)).toEqual([['1322', 'credit', 118_000], ['2010', 'debit', 118_000]])
+    const bill = await prisma.supplierBill.findUniqueOrThrow({ where: { id: billId } })
+    expect(Number(bill.totalCents) - Number(bill.paidCents) - Number(bill.creditedCents)).toBe(items + 2_300)
+    expect(await prisma.goodsReceipt.findUniqueOrThrow({ where: { id: grn } })).toMatchObject({ invoiceTaxCents: 2_300 })
+    const after = await prisma.cashVoucher.findUniqueOrThrow({ where: { id: pb.id } })
+    expect([after.status, after.amountCents]).toEqual(['approved', items + 2_300])
+    const shown = (await call('finA', 'GET', `/trustops/cash-vouchers/${pb.id}`)).json()
+    expect(shown.reimbursedBill).toMatchObject({ itemsCents: items, taxCents: 2_300, totalCents: items + 2_300, taxCreditedCents: 118_000 })
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'grn.tax_corrected', entityId: grn } })
+    expect(audit.tenantId).toBe(T.A)
+
+    // Finance pays the corrected amount; once paid the correction goes through the void instead.
+    const pay = await call('finA', 'POST', `/trustops/cash-vouchers/${pb.id}/pay`, { source: 'cash_on_hand', classification: 'official', taxStatus: 'not_applicable' })
+    expect(pay.statusCode, pay.body).toBe(200)
+    expect((await prisma.supplierBill.findUniqueOrThrow({ where: { id: billId } })).status).toBe('paid')
+    expect(code(await call('finA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 0, reason: 'The invoice carries no sales tax at all' }))).toBe('VOUCHER_PAID')
   })
 })
 
@@ -613,11 +682,12 @@ describe('a pay-back paid with a wrong sales tax is corrected (owner, 2026-11-24
     await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/submit`)
     expect((await call('ceoA', 'POST', `/procurement/purchase-orders/${po.id}/approve`, { payByCash: true })).statusCode).toBe(200)
     await upload('buyerA', po.id)
-    const c = await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-WTX`, invoiceDate: today(), taxCents: 12_300, taxAuthority: 'srb' })
+    const c = await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-WTX`, invoiceDate: today() })
     expect(c.statusCode, c.body).toBe(200)
     const cf = await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: po.lines.map((l) => ({ poLineId: l.id, quantityReceived: l.quantityOrdered })) })
     expect(cf.statusCode, cf.body).toBe(201)
     const grn = cf.json().grn.id as string
+    expect((await call('finA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 12_300, taxAuthority: 'srb' })).statusCode).toBe(200)
     expect((await call('finA', 'POST', `/procurement/grns/${grn}/finance-pass`)).statusCode).toBe(200)
     const ap = await call('ceoA', 'POST', `/procurement/grns/${grn}/approve`)
     expect(ap.statusCode, ap.body).toBe(200)
@@ -666,9 +736,10 @@ describe('an approved GRN whose bill was voided is booked again with the right t
     await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/submit`)
     expect((await call('ceoA', 'POST', `/procurement/purchase-orders/${po.id}/approve`, { payByCash: true })).statusCode).toBe(200)
     await upload('buyerA', po.id)
-    expect((await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-RB`, invoiceDate: today(), taxCents: 12_300, taxAuthority: 'srb' })).statusCode).toBe(200)
+    expect((await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-RB`, invoiceDate: today() })).statusCode).toBe(200)
     const cf = await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: po.lines.map((l) => ({ poLineId: l.id, quantityReceived: l.quantityOrdered })) })
     const grn = cf.json().grn.id as string
+    expect((await call('finA', 'PUT', `/procurement/grns/${grn}/tax`, { taxCents: 12_300, taxAuthority: 'srb' })).statusCode).toBe(200)
     expect((await call('finA', 'POST', `/procurement/grns/${grn}/finance-pass`)).statusCode).toBe(200)
     const ap = await call('ceoA', 'POST', `/procurement/grns/${grn}/approve`)
     expect(ap.statusCode, ap.body).toBe(200)

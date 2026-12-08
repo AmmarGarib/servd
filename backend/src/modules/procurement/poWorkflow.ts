@@ -36,7 +36,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma, serviceClient } from '../../lib/prisma.js'
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js'
-import { assertInt4Fits, assertMoneyFits, toCents } from '../../lib/money.js'
+import { assertInt4Fits, assertMoneyFits, fmtPkrCents, toCents } from '../../lib/money.js'
 import { ensureFifoReady } from '../../lib/stockLedger.js'
 import { queueStaffNotify, notifyStaffMany, type NotifyInput } from '../../lib/staffNotify.js'
 import { effectiveModulesForUser } from '../../lib/moduleAccess.js'
@@ -94,6 +94,8 @@ function invoiceTaxOf(v: number | null | undefined): number | null {
   return v
 }
 
+/** Who may give the invoice's sales tax: finance and the CEO — never the buyer (owner, 2026-12-08). */
+const mayGiveTax = (a: Actor) => a.role === 'admin' || a.role === 'finance'
 function invoiceNumberOf(s: string): string {
   const n = s.trim()
   if (!n) throw new AppError('INVOICE_NUMBER_REQUIRED', "Enter the supplier's invoice number", 422)
@@ -251,7 +253,11 @@ export interface CompleteInput { invoiceNumber: string; invoiceDate: string; tax
 export async function completePo(poId: string, actor: Actor, input: CompleteInput) {
   const invoiceNumber = invoiceNumberOf(input.invoiceNumber)
   const invoiceDate = invoiceDateOf(input.invoiceDate)
-  const taxCents = invoiceTaxOf(input.taxCents)
+  // The buyer gives the invoice number and date only (owner, 2026-12-08: an invoice NUMBER typed into the sales-tax
+  // box was paid back as tax — "block sales tax option … finance will put sales tax amount"). Finance enters the tax
+  // at its GRN check (setGrnTax); only the CEO's / a finance login's own completion may carry one.
+  const taxCents = mayGiveTax(actor) ? invoiceTaxOf(input.taxCents) : (invoiceTaxOf(input.taxCents), null)
+  const taxAuthority = mayGiveTax(actor) ? (input.taxAuthority ?? null) : null
   const head = await prisma.purchaseOrder.findUnique({
     where: { id: poId },
     select: { status: true, grnWorkflow: true, buyerUserId: true, supplier: { select: { tenantId: true, systemKind: true } } },
@@ -277,12 +283,12 @@ export async function completePo(poId: string, actor: Actor, input: CompleteInpu
     const changes = await applyLineRatesTx(tx, po, input.lines, { allowQuantity: true })
     await tx.purchaseOrder.update({
       where: { id: poId },
-      data: { status: 'completed', invoiceNumber, invoiceDate, invoiceTaxCents: taxCents, invoiceTaxAuthority: input.taxAuthority ?? null, completedById: actor.id, completedAt: now, receiptReturnNote: null },
+      data: { status: 'completed', invoiceNumber, invoiceDate, invoiceTaxCents: taxCents, invoiceTaxAuthority: taxAuthority, completedById: actor.id, completedAt: now, receiptReturnNote: null },
     })
     await tx.poActivityLog.create({
       data: {
         purchaseOrderId: poId, userId: actor.id, action: 'completed',
-        details: { from: po.status, to: 'completed', invoiceNumber, invoiceDate: input.invoiceDate, taxCents, taxAuthority: input.taxAuthority ?? null, ...(changes.length ? { rateChanges: changes } : {}), ...(input.note?.trim() ? { note: input.note.trim().slice(0, 500) } : {}) } as Prisma.InputJsonValue,
+        details: { from: po.status, to: 'completed', invoiceNumber, invoiceDate: input.invoiceDate, taxCents, taxAuthority, ...(changes.length ? { rateChanges: changes } : {}), ...(input.note?.trim() ? { note: input.note.trim().slice(0, 500) } : {}) } as Prisma.InputJsonValue,
       },
     })
     // The PO's unpaid cash voucher follows what was really bought (owner, 2026-11-18; poCashSync.ts).
@@ -375,6 +381,8 @@ export async function grnFinancePass(grnId: string, actor: Actor, note?: string 
   const r = await prisma.$transaction(async (tx) => {
     const g = await lockGrnTx(tx, grnId)
     if (g.grnStatus !== 'finance_review') throw new AppError('INVALID_STATE', `This GRN is ${String(g.grnStatus).replace(/_/g, ' ')} — not waiting for finance`, 409)
+    // Finance gives the invoice's sales tax (owner, 2026-12-08) — 0 when the invoice carries none, never left blank.
+    if (g.invoiceTaxCents == null) throw new AppError('TAX_REQUIRED', "Enter the sales tax on the supplier's invoice first — 0 if it carries none", 422)
     await tx.goodsReceipt.update({ where: { id: grnId }, data: { grnStatus: 'ceo_review', financeCheckedById: actor.id, financeCheckedAt: now } })
     await logGrnTx(tx, g.poId, actor.id, 'grn_finance_checked', { grnId, grnNumber: g.grnNumber, from: 'finance_review', to: 'ceo_review', ...(note?.trim() ? { note: note.trim().slice(0, 500) } : {}) })
     return { id: grnId, grnStatus: 'ceo_review' as const, returnCount: g.returnCount, tenantId: g.tenantId }
@@ -574,7 +582,9 @@ export interface ResubmitInput { invoiceNumber?: string; invoiceDate?: string; t
 export async function grnResubmit(grnId: string, actor: Actor, input: ResubmitInput) {
   const invoiceNumber = input.invoiceNumber != null ? invoiceNumberOf(input.invoiceNumber) : null
   const invoiceDate = input.invoiceDate != null ? invoiceDateOf(input.invoiceDate) : null
-  const taxCents = input.taxCents !== undefined ? invoiceTaxOf(input.taxCents) : undefined
+  // The buyer's resubmit never changes the sales tax (owner, 2026-12-08) — whatever finance set stays; finance sets it.
+  const taxCents = input.taxCents !== undefined && mayGiveTax(actor) ? invoiceTaxOf(input.taxCents) : (input.taxCents != null ? (invoiceTaxOf(input.taxCents), undefined) : undefined)
+  if (!mayGiveTax(actor)) input = { ...input, taxAuthority: undefined }
   const now = new Date()
   const r = await prisma.$transaction(async (tx) => {
     const g = await lockGrnTx(tx, grnId)
@@ -709,6 +719,81 @@ export async function rebillGrn(grnId: string, actor: Actor, input: { taxCents: 
     voidedBillId: old.id, voidedBillNumber: old.billNumber, taxFromCents: toCents(old.taxCents), taxCents: input.taxCents,
     payBackVoucher: bill.payBack, cancelledVouchers: bill.cancelled,
   }
+}
+
+/**
+ * The sales tax on a GRN's invoice, set by FINANCE (owner, 2026-12-08: the buyer typed the invoice number into the
+ * sales-tax box and the pay-back voucher was approved with it — "give finance option to edit sales tax amount in
+ * approved GRN or approved voucher"). Who: finance holding `accounting`, or the CEO (the route); never the buyer.
+ *
+ *  · BEFORE the CEO's approval (finance at finance_review; the CEO at finance_review or ceo_review): the figure on
+ *    the GRN is replaced — nothing is booked yet, the bill made at approval reads it. A GRN finance already passed is
+ *    pulled back first (409 PULL_BACK_FIRST), so the CEO never approves a figure that moved under him.
+ *  · AFTER approval (the bill is live): only DOWN, and only while its pay-back voucher is not paid. ONE transaction
+ *    through the existing engines: a tax-only credit note on the bill (creditNotes.ts createTaxCreditTx — Dr 2010 / Cr
+ *    the input-tax account the bill debited), the GRN's figure, and the UNPAID pay-back voucher's amount = what the
+ *    bill now owes (never edited by hand). Reason ≥10. Refused: a void bill (409 BILL_NOT_OPEN — book it again), a paid
+ *    voucher (409 VOUCHER_PAID — void it with the tax correction), more tax than booked (409 TAX_RAISE_NEEDS_REBILL —
+ *    void the bill and book it again), the same figure (422 NOTHING_TO_CORRECT).
+ */
+export async function setGrnTax(grnId: string, actor: Actor, input: { taxCents: number; taxAuthority?: AuthorityKey | null; reason?: string | null }) {
+  const taxCents = invoiceTaxOf(input.taxCents)!
+  const head = await prisma.goodsReceipt.findUnique({ where: { id: grnId }, select: { grnStatus: true, grnNumber: true, poId: true } })
+  if (!head || !head.grnNumber || !head.poId) throw new NotFoundError('GoodsReceipt', grnId)
+  if (head.grnStatus !== 'approved') {
+    return prisma.$transaction(async (tx) => {
+      const g = await lockGrnTx(tx, grnId)
+      if (g.grnStatus === 'ceo_review' && !isCeo(actor)) throw new AppError('PULL_BACK_FIRST', 'This GRN is with the CEO — pull it back, then change the sales tax', 409)
+      if (g.grnStatus !== 'finance_review' && g.grnStatus !== 'ceo_review') throw new AppError('INVALID_STATE', `This GRN is ${String(g.grnStatus).replace(/_/g, ' ')} — the sales tax is set at finance's check`, 409)
+      const from = g.invoiceTaxCents == null ? null : toCents(g.invoiceTaxCents)
+      const authority = input.taxAuthority !== undefined ? input.taxAuthority : (isAuthorityKey(g.invoiceTaxAuthority) ? g.invoiceTaxAuthority : null)
+      await tx.goodsReceipt.update({ where: { id: grnId }, data: { invoiceTaxCents: taxCents, invoiceTaxAuthority: authority } })
+      await logGrnTx(tx, g.poId, actor.id, 'grn_tax_set', { grnId, grnNumber: g.grnNumber, taxCents: { from, to: taxCents }, taxAuthority: authority, ...(input.reason?.trim() ? { reason: input.reason.trim().slice(0, 500) } : {}) })
+      return { id: grnId, tenantId: g.tenantId, grnNumber: g.grnNumber, afterApproval: false as const, taxFromCents: from, taxCents, creditNote: null, voucher: null }
+    })
+  }
+  const reason = assertNote(input.reason, 'Say why the sales tax is corrected')
+  const { billTaxLeftCents, createTaxCreditTx } = await import('./creditNotes.js')
+  const { billDueCents } = await import('./service.js')
+  const r = await prisma.$transaction(async (tx) => {
+    const g = await lockGrnTx(tx, grnId)
+    if (g.grnStatus !== 'approved' || !g.supplierBillId) throw new AppError('INVALID_STATE', 'This GRN changed meanwhile — reload it', 409)
+    await tx.$queryRaw`SELECT id FROM supplier_bills WHERE id = ${g.supplierBillId} FOR UPDATE`
+    const bill = await tx.supplierBill.findUniqueOrThrow({ where: { id: g.supplierBillId }, select: { id: true, status: true, billNumber: true } })
+    if (bill.status === 'void' || bill.status === 'draft') throw new AppError('BILL_NOT_OPEN', `Bill ${bill.billNumber} is void — book the bill again with the right sales tax`, 409)
+    const from = await billTaxLeftCents(tx, bill.id)
+    if (taxCents === from) throw new AppError('NOTHING_TO_CORRECT', `The bill already carries sales tax of ${fmtPkrCents(from)}`, 422)
+    if (taxCents > from) throw new AppError('TAX_RAISE_NEEDS_REBILL', `The bill carries ${fmtPkrCents(from)} of sales tax. To book MORE, void the bill and book it again on this GRN`, 409)
+    const voucher = await tx.cashVoucher.findUnique({ where: { reimbursesBillId: bill.id }, select: { id: true, number: true, status: true, amountCents: true } })
+    if (voucher && !['submitted', 'finance_approved', 'approved', 'returned'].includes(voucher.status)) {
+      throw new AppError('VOUCHER_PAID', `Voucher ${voucher.number} for this bill is already ${voucher.status} — void the voucher with the tax correction instead`, 409)
+    }
+    const cn = await createTaxCreditTx(tx, { billId: bill.id, taxCents: from - taxCents, note: `${g.grnNumber}: ${reason}`, createdBy: actor.id })
+    await tx.goodsReceipt.update({ where: { id: grnId }, data: { invoiceTaxCents: taxCents } })
+    let v: { id: string; number: string; fromCents: number; amountCents: number; cancelled: boolean } | null = null
+    if (voucher) {
+      const due = billDueCents(await tx.supplierBill.findUniqueOrThrow({ where: { id: bill.id }, select: { totalCents: true, whtCents: true, paidCents: true, creditedCents: true } }))
+      if (due > 0) {
+        await tx.cashVoucher.update({ where: { id: voucher.id }, data: { amountCents: due } })
+      } else {
+        await tx.cashVoucher.update({ where: { id: voucher.id }, data: { status: 'cancelled', cancelledById: actor.id, cancelledAt: new Date(), cancelNote: `Bill ${bill.billNumber} owes nothing after its sales tax was corrected`.slice(0, 500), reimbursesBillId: null, voidedBillId: bill.id } })
+      }
+      v = { id: voucher.id, number: voucher.number, fromCents: voucher.amountCents, amountCents: Math.max(0, due), cancelled: !(due > 0) }
+      await tx.auditLog.create({
+        data: {
+          category: 'accounting', action: 'cash_voucher.tax_corrected', entity: 'CashVoucher', entityId: voucher.id, tenantId: g.tenantId,
+          userId: actor.id, before: { amountCents: voucher.amountCents }, after: { amountCents: Math.max(0, due), cancelled: !(due > 0) },
+          metadata: { grnId, grnNumber: g.grnNumber, billId: bill.id, billNumber: bill.billNumber, taxCents: { from, to: taxCents }, creditNote: cn.number, reason, actorRole: actor.role } as Prisma.InputJsonValue,
+        },
+      })
+    }
+    await logGrnTx(tx, g.poId, actor.id, 'grn_tax_corrected', {
+      grnId, grnNumber: g.grnNumber, afterApproval: true, taxCents: { from, to: taxCents }, supplierBillId: bill.id, billNumber: bill.billNumber,
+      creditNoteId: cn.creditNoteId, creditNoteNumber: cn.number, ...(v && { voucherId: v.id, voucherNumber: v.number, voucherAmountCents: { from: v.fromCents, to: v.amountCents } }), reason,
+    })
+    return { id: grnId, tenantId: g.tenantId, grnNumber: g.grnNumber, afterApproval: true as const, taxFromCents: from, taxCents, creditNote: { id: cn.creditNoteId, number: cn.number, taxCents: cn.taxCents }, voucher: v, billNumber: bill.billNumber }
+  }, { timeout: 30_000 })
+  return r
 }
 
 /**

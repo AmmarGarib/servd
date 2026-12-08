@@ -21,6 +21,10 @@ export interface PayBackBill {
   /** The bill is VOID and its approved GRN can book it again (owner, 2026-12-01: an unpaid pay-back voucher on a
    *  voided bill was a dead end) — the voucher screen offers procurement's own `POST /procurement/grns/:id/rebill`. */
   rebill: { grnId: string; grnNumber: string } | null
+  /** The bill is LIVE and came from an approved GRN: finance may correct its sales tax there (owner, 2026-12-08;
+   *  `PUT /procurement/grns/:id/tax`). taxCents / totalCents are NET of tax already credited. */
+  taxEdit: { grnId: string; grnNumber: string } | null
+  taxCreditedCents: number
 }
 
 export async function payBackBillOf(db: Db, billId: string, tenantId: string): Promise<PayBackBill | null> {
@@ -39,13 +43,17 @@ export async function payBackBillOf(db: Db, billId: string, tenantId: string): P
     },
   })
   if (!bill) return null
-  const grn = bill.status === 'void'
-    ? await db.goodsReceipt.findFirst({ where: { tenantId, supplierBillId: bill.id, grnStatus: 'approved', grnNumber: { not: null } }, select: { id: true, grnNumber: true } })
-    : null
+  const grn = await db.goodsReceipt.findFirst({ where: { tenantId, supplierBillId: bill.id, grnStatus: 'approved', grnNumber: { not: null } }, select: { id: true, grnNumber: true } })
+  const isVoid = bill.status === 'void'
+  const { billTaxLeftCents } = await import('../procurement/creditNotes.js')
+  const taxLeft = isVoid ? Number(bill.taxCents) : await billTaxLeftCents(db as never, bill.id)
+  const credited = Math.max(0, Number(bill.taxCents) - taxLeft)
   return {
-    rebill: grn ? { grnId: grn.id, grnNumber: grn.grnNumber! } : null,
+    rebill: grn && isVoid ? { grnId: grn.id, grnNumber: grn.grnNumber! } : null,
+    taxEdit: grn && !isVoid ? { grnId: grn.id, grnNumber: grn.grnNumber! } : null,
+    taxCreditedCents: credited,
     id: bill.id, billNumber: bill.billNumber, status: bill.status, supplier: bill.supplier, po: bill.po,
-    itemsCents: Number(bill.subtotalCents), taxCents: Number(bill.taxCents), whtCents: Number(bill.whtCents), totalCents: Number(bill.totalCents),
+    itemsCents: Number(bill.subtotalCents), taxCents: taxLeft, whtCents: Number(bill.whtCents), totalCents: Number(bill.totalCents) - credited,
     lines: bill.lines.map((l) => {
       const total = Number(l.lineTotalCents)
       const factor = l.poLine?.orderUnit && l.poLine.orderUnitFactor && l.poLine.orderUnitFactor > 0 ? l.poLine.orderUnitFactor : null

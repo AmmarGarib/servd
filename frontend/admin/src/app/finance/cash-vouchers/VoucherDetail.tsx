@@ -28,6 +28,7 @@ import { ExpenseAccountOptions, useExpenseAccounts } from './expenseAccounts'
 import { useConfirm } from '../../../components/ui/ConfirmDialog'
 import { useAuthStore } from '../../../store/auth'
 import { FileViewModal } from '../../../components/files/FileViewModal'
+import { GrnTaxForm } from '../../../components/procurement/GrnTax'
 
 const card = { background: 'var(--surface)', border: '1px solid var(--border)' }
 
@@ -53,6 +54,7 @@ export function VoucherDetail({ id }: { id: string }) {
   const confirm = useConfirm()
   const qc = useQueryClient()
   const { data: v, isLoading, error } = useVoucher(id)
+  const myRole = useAuthStore((st) => st.user?.role ?? '')
   const { data: tenants = [] } = useMyTenants()
   const { data: cats } = useCategories()
   const categories = cats?.categories ?? []
@@ -282,6 +284,12 @@ export function VoucherDetail({ id }: { id: string }) {
           </div>
         )}
         {v.canNameHolder && <NameHolder v={v} onDone={refresh} />}
+        {/* A pay-back not paid yet: finance corrects the bill's sales tax here (owner, 2026-12-08) — the voucher follows. */}
+        {(myRole === 'finance' || myRole === 'admin') && ['submitted', 'finance_approved', 'approved', 'returned'].includes(v.status) && v.reimbursesBillId && v.reimbursedBill?.status !== 'void' && v.reimbursedBill?.taxEdit && (
+          <GrnTaxForm key={`${v.amountCents}`} grnId={v.reimbursedBill.taxEdit.grnId} tenantId={v.tenantId} itemsCents={v.reimbursedBill.itemsCents ?? 0}
+            currentCents={v.reimbursedBill.taxCents ?? 0} afterApproval payBack
+            onDone={(r) => { toast.success(r.voucher ? `Sales tax corrected — this voucher is now ${formatPkr(r.voucher.amountCents)}.` : 'Sales tax corrected.'); refresh() }} />
+        )}
         {v.canPay && (v.reimbursesBillId && v.reimbursedBill?.status === 'void' ? <BillVoidPanel v={v} onDone={refresh} /> : <PayPanel v={v} onDone={refresh} />)}
 
         {/* After payment */}

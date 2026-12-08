@@ -2276,6 +2276,21 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   for items + the correct tax. Finance pays the new one; net, the buyer hands the extra back. **A returned GRN's
   sales-tax box starts EMPTY** (`PoWorkflow.tsx FixCard`; a note names the old figure) and shows items + tax = the total
   to be billed before resubmitting. Tests: `tests/poApprovalChain.test.ts`.
+- **The invoice's sales tax is finance's, never the buyer's (owner, 2026-12-08: the buyer typed the invoice number into the
+  sales-tax box twice and the pay-back voucher was approved with it — "block sales tax option for supplier … finance will put
+  sales tax amount", "give finance option to edit sales tax amount in approved GRN or approved voucher").** The buyer's
+  complete and resubmit carry invoice number + date only — a `taxCents` from anyone but finance / the CEO is ignored
+  (`poWorkflow.ts mayGiveTax`); the forms have no tax box. `PUT /procurement/grns/:id/tax {taxCents, taxAuthority?,
+  reason?}` (`setGrnTax`; finance holding `accounting` or the CEO, a member of the GRN's company — else 404; the buyer
+  403). BEFORE approval: sets the GRN's figure (finance at finance_review; with the CEO → 409 `PULL_BACK_FIRST`, the CEO
+  may change it); finance's pass refuses a GRN with no figure (422 `TAX_REQUIRED` — 0 when the invoice carries none).
+  AFTER approval, DOWN only, while the pay-back voucher is unpaid, reason ≥10: ONE transaction — `createTaxCreditTx`
+  (`<bill>-TAX-n`, Dr 2010 / Cr the input-tax account), the GRN's figure, and the unpaid pay-back voucher's amount = what
+  the bill now owes (audit `cash_voucher.tax_corrected`, `grn.tax_corrected`). Refused: void bill 409 `BILL_NOT_OPEN`
+  (rebill), paid voucher 409 `VOUCHER_PAID` (void it with the tax correction), more tax 409 `TAX_RAISE_NEEDS_REBILL`,
+  same 422 `NOTHING_TO_CORRECT`. `payBackItems.ts` returns `taxEdit {grnId}` + `taxCreditedCents`, and its `taxCents` /
+  `totalCents` are NET of credited tax. Admin: ONE form `components/procurement/GrnTax.tsx` on the GRN and on the unpaid
+  pay-back voucher (finance / CEO). Tests: `tests/poApprovalChain.test.ts`.
 - **An approved GRN whose bill was voided is booked again (owner, 2026-11-24: "Voided this voucher, also voided the
   bill, want to change tax amount, who can do it?").** `POST /procurement/grns/:id/rebill {taxCents, taxAuthority?,
   reason ≥10}` (`poWorkflow.ts rebillGrn`; the CEO, or finance holding `accounting` — never with MORE tax than the

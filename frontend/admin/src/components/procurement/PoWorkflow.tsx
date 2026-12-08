@@ -21,6 +21,7 @@ import { MoneyInput } from '../ui/MoneyInput'
 import { RecordFiles } from '@/components/files/RecordFiles'
 import { CompactEmptyState } from '@/components/ui/CompactEmptyState'
 import { bulkUnitOf } from '@/lib/units'
+import { GrnTaxForm, TAX_BY } from './GrnTax'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -238,7 +239,6 @@ const changedLines = (lines: WfLine[], qtys: Record<string, string>, amounts: Re
 const badQty = (qtys: Record<string, string>) => Object.values(qtys).some((t) => t.trim() === '' || !(Number(t) > 0))
 
 /** The sales tax on the supplier's invoice (owner, 2026-11-05) — booked as input tax on the bill at the CEO's GRN approval. */
-const TAX_BY: Record<string, string> = { fbr: 'FBR (federal)', srb: 'SRB (Sindh)' }
 function TaxFields({ cents, setCents, authority, setAuthority }: { cents: number; setCents: (c: number) => void; authority: string; setAuthority: (a: string) => void }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -263,22 +263,20 @@ function BuyCard({ po }: { po: WfPo }) {
   const [rates, setRates] = useState<Record<string, number>>({})
   const [qtys, setQtys] = useState<Record<string, string>>({})
   const [amounts, setAmounts] = useState<Record<string, number>>({})
-  const [taxCents, setTaxCents] = useState(0)
-  const [taxBy, setTaxBy] = useState('')
   const [tried, setTried] = useState(false)
   // Unsaved typing survives Back / refresh (lib/formDraft.ts); the form reopens with it. Cleared once completed.
   const draft = useFormDraft(
     `po-complete:${po.id}`,
-    { invoiceNumber, invoiceDate, rates, qtys, amounts, taxCents, taxBy },
+    { invoiceNumber, invoiceDate, rates, qtys, amounts },
     (d) => {
       setInvoiceNumber(d.invoiceNumber ?? ''); setInvoiceDate(d.invoiceDate || todayPktIso())
-      setRates(d.rates ?? {}); setQtys(d.qtys ?? {}); setAmounts(d.amounts ?? {}); setTaxCents(d.taxCents ?? 0); setTaxBy(d.taxBy ?? '')
+      setRates(d.rates ?? {}); setQtys(d.qtys ?? {}); setAmounts(d.amounts ?? {})
     },
-    { isEmpty: (d) => !d.invoiceNumber.trim() && !Object.keys(d.rates ?? {}).length && !Object.keys(d.qtys ?? {}).length && !Object.keys(d.amounts ?? {}).length && !d.taxCents && !d.taxBy },
+    { isEmpty: (d) => !d.invoiceNumber.trim() && !Object.keys(d.rates ?? {}).length && !Object.keys(d.qtys ?? {}).length && !Object.keys(d.amounts ?? {}).length },
   )
   useEffect(() => { if (draft.restoredAt) setOpen(true) }, [draft.restoredAt])
   const done = useMutation({
-    mutationFn: () => api.post(`/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: invoiceNumber.trim(), invoiceDate, taxCents, taxAuthority: taxBy || null, lines: changedLines(po.lines, qtys, amounts) }),
+    mutationFn: () => api.post(`/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: invoiceNumber.trim(), invoiceDate, lines: changedLines(po.lines, qtys, amounts) }),
     onSuccess: () => { draft.clear(); setOpen(false); invalidateAll(qc, po.id) },
   })
   const noSupplier = !!po.supplier?.systemKind
@@ -312,7 +310,8 @@ function BuyCard({ po }: { po: WfPo }) {
             </div>
             <RateFields lines={po.lines} rates={rates} setRates={setRates} qtys={qtys} setQtys={setQtys} amounts={amounts} setAmounts={setAmounts} />
             {tried && badQty(qtys) && <p role="alert" className="text-xs text-s-red">Every quantity bought must be more than zero.</p>}
-            <TaxFields cents={taxCents} setCents={setTaxCents} authority={taxBy} setAuthority={setTaxBy} />
+            {/* No sales-tax box for the buyer (owner, 2026-12-08: an invoice number typed here was paid back as tax). */}
+            <p className="text-xs text-s-muted">Sales tax is not entered here — finance reads it off the invoice you attach.</p>
             {/* Attach here too (owner, 2026-11-15: "Give attachment option in enter quantities tab next to mark completed"). */}
             <RecordFiles ownerType="purchase_order" ownerId={po.id} canUpload title="Supplier's invoice / bill" tenantId={po.supplier?.tenantId ?? undefined}
               emptyText="Attach the supplier's invoice or bill (photo, PDF or Office file) — needed to mark it completed." />
@@ -430,23 +429,19 @@ function FixCard({ g }: { g: WfFix }) {
   // per-gram rate box — 400 g of butter became PKR 544,000 — twice). The server works the rate out (amountCents).
   const [amounts, setAmounts] = useState<Record<string, number>>({})
   const [noQtys, setNoQtys] = useState<Record<string, string>>({})
-  // The sales tax starts EMPTY on a correction (owner, 2026-11-24: a figure typed the first time rode through a
-  // re-priced GRN and the buyer was paid back PKR 123 too much) — typed again only if the invoice really carries it.
-  const [taxCents, setTaxCents] = useState(0)
-  const [taxBy, setTaxBy] = useState(g.invoiceTaxAuthority ?? '')
   const onGrn = new Set(g.lines.map((l) => l.poLineId))
   const lines = g.po.lines.filter((l) => onGrn.has(l.id))
   // Unsaved typing survives Back / refresh (lib/formDraft.ts). Cleared once resubmitted.
   const draft = useFormDraft(
     `grn-fix:${g.id}`,
-    { invoiceNumber, invoiceDate, amounts, taxCents, taxBy },
+    { invoiceNumber, invoiceDate, amounts },
     (d) => {
       setInvoiceNumber(d.invoiceNumber ?? ''); setInvoiceDate(d.invoiceDate || todayPktIso())
-      setAmounts(d.amounts ?? {}); setTaxCents(d.taxCents ?? 0); setTaxBy(d.taxBy ?? '')
+      setAmounts(d.amounts ?? {})
     },
   )
   const re = useMutation({
-    mutationFn: () => api.post(`/procurement/grns/${g.id}/resubmit`, { invoiceNumber: invoiceNumber.trim(), invoiceDate, taxCents, taxAuthority: taxBy || null, lines: changedLines(lines, {}, amounts) }),
+    mutationFn: () => api.post(`/procurement/grns/${g.id}/resubmit`, { invoiceNumber: invoiceNumber.trim(), invoiceDate, lines: changedLines(lines, {}, amounts) }),
     onSuccess: () => { draft.clear(); invalidateAll(qc, g.po.id) },
   })
   return (
@@ -459,10 +454,6 @@ function FixCard({ g }: { g: WfFix }) {
         <Field label="Invoice date" required><Input type="date" value={invoiceDate} max={todayPktIso()} onChange={(e) => setInvoiceDate(e.target.value)} className="w-full" /></Field>
       </div>
       <RateFields lines={lines} rates={rates} setRates={setRates} qtys={noQtys} setQtys={setNoQtys} amounts={amounts} setAmounts={setAmounts} lockQty />
-      <TaxFields cents={taxCents} setCents={setTaxCents} authority={taxBy} setAuthority={setTaxBy} />
-      {!!g.invoiceTaxCents && taxCents === 0 && (
-        <p className="text-xs text-s-muted">Last time sales tax of {fmtPkrWhole(g.invoiceTaxCents)} was entered. It has been cleared — type it again only if the supplier&rsquo;s invoice really shows it.</p>
-      )}
       {(() => {
         // What this GRN will be billed for — and, on a cash PO, what the buyer is paid back.
         const items = lines.reduce((t, l) => {
@@ -475,9 +466,7 @@ function FixCard({ g }: { g: WfFix }) {
         return (
           <div className="rounded-xl border border-s-border p-3 text-sm space-y-1" aria-live="polite">
             <div className="flex justify-between gap-3"><span className="text-s-muted">Items received</span><span className="font-semibold text-s-text">{fmtPkrWhole(items)}</span></div>
-            <div className="flex justify-between gap-3"><span className="text-s-muted">Sales tax on the invoice</span><span className="font-semibold text-s-text">{fmtPkrWhole(taxCents)}</span></div>
-            <div className="flex justify-between gap-3 border-t border-s-border pt-1"><span className="font-bold text-s-text">Total to be billed{g.po.payByCash ? ' and paid back' : ''}</span><span className="font-black text-s-text">{fmtPkrWhole(items + taxCents)}</span></div>
-            <p className="text-[11px] text-s-muted">Check this against the supplier&rsquo;s invoice before you send it.</p>
+            <p className="text-[11px] text-s-muted">Check this against the supplier&rsquo;s invoice before you send it. Finance adds the invoice&rsquo;s sales tax at its check.</p>
           </div>
         )
       })()}
@@ -611,6 +600,8 @@ function GrnDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const canUndo = ['finance_review', 'ceo_review', 'buyer_fix'].includes(g.grnStatus) && (role === 'finance' || role === 'admin')
   // The bill of an approved GRN was voided: finance or the CEO books it again, with the right sales tax.
   const canRebill = g.grnStatus === 'approved' && g.bill?.status === 'void' && (role === 'finance' || role === 'admin')
+  // The bill is live: finance or the CEO may lower its sales tax while the pay-back voucher is unpaid (owner, 2026-12-08).
+  const canCorrectTax = g.grnStatus === 'approved' && !!g.bill && g.bill.status !== 'void' && g.bill.status !== 'paid' && (role === 'finance' || role === 'admin')
   // Stock or expense (owner, 2026-11-18): finance changes it at its check (the CEO at either step).
   // …and after approval too (owner, 2026-11-23): finance or the CEO, as a correcting entry.
   const canSetExpense = canFinance || canCeo || (g.grnStatus === 'approved' && (role === 'finance' || role === 'admin'))
@@ -695,9 +686,14 @@ function GrnDetail({ id, onClose }: { id: string; onClose: () => void }) {
           <Button size="sm" variant="secondary" disabled={act.isPending} onClick={() => act.mutate({ path: 'pull-back' })}>Pull back from the CEO</Button>
         </div>
       )}
+      {(canFinance || canCeo || canCorrectTax) && (
+        <GrnTaxForm key={`${g.grnStatus}:${g.invoiceTaxCents ?? 'none'}`} grnId={g.id} tenantId={g.tenantId} itemsCents={g.invoicedCents} currentCents={g.invoiceTaxCents ?? null}
+          authority={g.invoiceTaxAuthority} afterApproval={canCorrectTax} payBack={!!g.po?.payByCash}
+          onDone={() => { invalidateAll(qc, g.po?.id); void qc.invalidateQueries({ queryKey: ['procurement', 'grns', 'one', id] }); void qc.invalidateQueries({ queryKey: ['cash-vouchers'] }) }} />
+      )}
       {(canFinance || canCeo) && (
         <div className="flex flex-wrap gap-2">
-          {canFinance && <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ path: 'finance-pass' })}>Verified — to the CEO</Button>}
+          {canFinance && <Button size="sm" disabled={act.isPending || g.invoiceTaxCents == null} title={g.invoiceTaxCents == null ? 'Enter the sales tax on the invoice first (0 if none)' : undefined} onClick={() => act.mutate({ path: 'finance-pass' })}>Verified — to the CEO</Button>}
           {canCeo && <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ path: 'approve' })}>Approve &amp; book the bill</Button>}
           <Button size="sm" variant="secondary" onClick={() => setReturning(true)}>Return to the buyer</Button>
         </div>
