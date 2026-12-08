@@ -546,6 +546,13 @@ module id must be placed in a workspace in the same change.
   /crm/exports {kind, filters, reason ≥10}` → CEO approves → ONE download by the requester within 24 h (409
   `EXPORT_ALREADY_DOWNLOADED`, 410 `EXPORT_EXPIRED`). A new export carrying customer phones / emails goes
   through this, never its own route. Tests: `tests/wageExportApproval.test.ts`.
+- **A pay change for someone who reports to the CEO goes straight to the CEO (owner, 2026-12-08: a GM's pay change sat
+  at "Management approval" and never showed in the CEO's approval box).** The CEO IS that person's manager channel:
+  `createRecord` stamps a wage change `data._ceoIsManager` when the employee `reportsToCeo` (`service.ts
+  CEO_IS_MANAGER`), and `workflowOf` then drops the `management` step (HR → CEO), so it is `wage_change` in the CEO's
+  inbox once HR's step is signed. Stamped at raise — the steps never move afterwards. Boot step
+  `hr/routes.ts forwardCeoReportWageChanges` moves ones raised before (idempotent; audit `hr.<section>.ceo_is_manager`).
+  Everyone else's pay change still goes HR → management → CEO. Tests: `tests/wageExportApproval.test.ts`.
 - **User audit log** (`/configuration/audit-log`, module `audit_log`):
   identity trail incl. `auth.login`, `auth.login_failed`, `auth.otp_login`,
   `auth.2fa_failed`, `auth.logout`. The books' trail

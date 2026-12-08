@@ -16,11 +16,11 @@ import { serviceClient as prisma } from '../src/lib/prisma.js'
 import { issueStaffSession } from '../src/modules/auth/service.js'
 import { AppError } from '../src/lib/errors.js'
 import { ensureChartOfAccounts } from '../src/lib/chartOfAccounts.js'
-import { hrRoutes } from '../src/modules/hr/routes.js'
+import { hrRoutes, forwardCeoReportWageChanges } from '../src/modules/hr/routes.js'
 import { crmRoutes } from '../src/modules/crm/routes.js'
 import { waitlistRoutes } from '../src/modules/waitlist/routes.js'
 import { approvalSubject, APPROVAL_RIGHTS } from '../src/lib/approvalRights.js'
-import { getSettings, saveSettings } from '../src/modules/hr/service.js'
+import { getSettings, saveSettings, wageAtCeoStep } from '../src/modules/hr/service.js'
 
 const RS = (r: number) => r * 100
 const stamp = Date.now()
@@ -212,6 +212,40 @@ describe('A) wage change', () => {
   it('company B never reaches company A\'s employee (404)', async () => {
     expect((await call('hrB', 'PATCH', `/hr/employees/${emps.cook}`, { data: { grossSalaryCents: RS(1) } })).statusCode).toBe(404)
     expect((await call('hrB', 'GET', `/hr/employees/${emps.cook}`)).statusCode).toBe(404)
+  })
+})
+
+describe('A2) a pay change for someone who reports to the CEO skips the separate management step (owner, 2026-12-08)', () => {
+  it('HR raises it → it is at the CEO step at once; management cannot take it; the CEO approves', async () => {
+    const gm = await mkEmp('gm', tenantA, 65000)
+    await prisma.hrEmployee.update({ where: { id: gm }, data: { managerId: null, data: { reportsToCeo: true } } })
+    const r = await call('hrA', 'PATCH', `/hr/employees/${gm}`, { data: { grossSalaryCents: RS(80000), basicSalaryCents: RS(40000) } })
+    expect(r.statusCode, r.body).toBe(202)
+    const id = r.json().request.id as string
+    const rec = await prisma.hrRecord.findUniqueOrThrow({ where: { id } })
+    expect((rec.data as Record<string, unknown>)._ceoIsManager).toBe(true)
+    expect(await wageAtCeoStep(rec)).toBe(true)
+    expect((await decide('mgmtA', id, 'approved')).statusCode).toBe(403)
+    expect((await decide('ceoB', id, 'approved')).statusCode).toBe(404)
+    expect((await decide('ceoA', id, 'approved')).statusCode).toBe(200)
+    expect(await gross(gm)).toBe(RS(80000))
+  })
+
+  it('one raised before the rule, waiting at management, is moved to the CEO by the boot step — once', async () => {
+    const gm2 = await mkEmp('gm2', tenantA, 65000)
+    const r = await call('hrA', 'PATCH', `/hr/employees/${gm2}`, { data: { grossSalaryCents: RS(90000), basicSalaryCents: RS(45000) } })
+    expect(r.statusCode, r.body).toBe(202)
+    const id = r.json().request.id as string
+    const before = await prisma.hrRecord.findUniqueOrThrow({ where: { id } })
+    expect(await wageAtCeoStep(before)).toBe(false) // waiting on management
+    await prisma.hrEmployee.update({ where: { id: gm2 }, data: { managerId: null, data: { reportsToCeo: true } } })
+    expect(await forwardCeoReportWageChanges()).toBe(1)
+    const after = await prisma.hrRecord.findUniqueOrThrow({ where: { id } })
+    expect(await wageAtCeoStep(after)).toBe(true)
+    expect(await forwardCeoReportWageChanges()).toBe(0)
+    // An ordinary employee's waiting change (cook / waiter above) was never touched.
+    expect((await decide('ceoA', id, 'approved')).statusCode).toBe(200)
+    expect(await gross(gm2)).toBe(RS(90000))
   })
 })
 

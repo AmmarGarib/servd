@@ -38,7 +38,7 @@ import {
   calculateRun, recalcPayslip, dashboard, dueList, letterContext, payableEmployees, leaversForSettlement, managerUserIdOfEmployee, teamUnder, companyCeo, managerLabelOf,
   salaryForPeriod, availableOvertime, firstPayrollStart, runBlocker, settlementAttendance, STANDING_ATTENDANCE, ALL_RUN_STATUSES, type TeamMember,
   otSelection, settlementOtIds, setPayslipOvertime, addAllOvertime, setPayslipTax, taxOverrideOf, ATTENDANCE_DAY_TAKEN, workflowOf, isOutOfAreaHold,
-  isWageChange, wageAtCeoStep, WAGE_SECTIONS, payslipLoanLines, PROFILE_UPDATE_NEVER,
+  isWageChange, wageAtCeoStep, WAGE_SECTIONS, CEO_IS_MANAGER, reportsToCeo, payslipLoanLines, PROFILE_UPDATE_NEVER,
 } from './service.js'
 import {
   mergeSettings, dedTypeLabel, decideRight, mayReachForDecision, finalSettlement, gratuityFor, accruedLeaveDays, nextEmployeeCode, periodOf, periodStart, periodEnd, pktToday,
@@ -691,6 +691,47 @@ export async function signWaitingHrStepsRaisedByHr(): Promise<number> {
   return n
 }
 
+/** Does this employee report straight to the CEO (no manager, the "reports to the CEO" choice)? Own company only. */
+async function employeeReportsToCeo(tenantId: string, employeeId: string): Promise<boolean> {
+  const e = await prisma.hrEmployee.findFirst({ where: { id: employeeId, tenantId }, select: { managerId: true, data: true } })
+  return !!e && reportsToCeo(e)
+}
+
+/**
+ * Boot (owner, 2026-12-08): pay changes raised before the rule above for someone who reports to the CEO, still
+ * waiting. The management step comes off their steps and the record moves to the step it would be on — for one
+ * sitting at "Management approval" that is the CEO's, so it shows in the CEO's inbox. Idempotent (the stamp).
+ */
+export async function forwardCeoReportWageChanges(): Promise<number> {
+  const rows = await prisma.hrRecord.findMany({ where: { status: 'submitted', section: { in: [...WAGE_SECTIONS] } } })
+  let n = 0
+  for (const rec of rows) {
+    try {
+      const data = (rec.data ?? {}) as Record<string, unknown>
+      if (data[CEO_IS_MANAGER] === true || !isWageChange(rec) || !rec.employeeId) continue
+      if (!(await employeeReportsToCeo(rec.tenantId, rec.employeeId))) continue
+      const fmt = await getFormat(rec.tenantId, rec.section, rec.formVersion).catch(() => getFormat(rec.tenantId, rec.section))
+      const before = workflowOf(rec, fmt)
+      // The step it lands on: the non-management steps already behind it.
+      const step = before.slice(0, rec.currentStep).filter((st) => st.role !== 'management').length
+      const claimed = await prisma.hrRecord.updateMany({
+        where: { id: rec.id, status: 'submitted', currentStep: rec.currentStep },
+        data: { currentStep: step, data: { ...data, [CEO_IS_MANAGER]: true } as Prisma.InputJsonValue },
+      })
+      if (claimed.count === 0) continue
+      await audit({
+        category: 'identity', action: `hr.${rec.section}.ceo_is_manager`, entity: 'HrRecord', entityId: rec.id,
+        userId: null, userEmail: null, tenantId: rec.tenantId,
+        before: { currentStep: rec.currentStep, step: before[rec.currentStep]?.key ?? null }, after: { currentStep: step },
+      })
+      const after = (await signHrStepRaisedByHr(rec.id)) ?? await prisma.hrRecord.findUnique({ where: { id: rec.id } })
+      if (after && after.status === 'submitted') hrWaiting(after, '', `ceo-manager:${after.currentStep}:${after.updatedAt.toISOString()}`)
+      n++
+    } catch { /* left as it was; a person decides it */ }
+  }
+  return n
+}
+
 /** Everything that happens when a record reaches 'approved' — whether the last
  *  approver got it there or its format has no approval steps at all. Effects
  *  (applyDueEffects) follow once the transaction commits. */
@@ -954,6 +995,11 @@ async function createRecord(req: FastifyRequest, tenantId: string, section: stri
   if (selfService && section === 'shift_swap' && cols.startDate && cols.startDate < pktToday()) {
     throw new AppError('BAD_SWAP', 'Pick today or a day still to come', 400)
   }
+  // A pay change for someone who reports to the CEO skips the separate management step (owner, 2026-12-08).
+  const wageDirect = isWageChange({ section, amountCents: (cols.amountCents as number | null | undefined) ?? null }) && typeof cols.employeeId === 'string'
+    ? await employeeReportsToCeo(tenantId, cols.employeeId)
+    : false
+  if (wageDirect) (v.data as Record<string, unknown>)[CEO_IS_MANAGER] = true
   // A promotion carrying a new gross waits for the CEO even under a format with no steps (owner, 2026-10-27).
   const hasWorkflow = workflowOf({ section, data: v.data, amountCents: (cols.amountCents as number | null | undefined) ?? null }, fmt).length > 0
   const created = await prisma.$transaction(async (tx) => {

@@ -771,8 +771,16 @@ export function workflowOf(rec: { section: string; data: unknown; amountCents?: 
   // A leave application: HOD, HR, then the CEO's final approval (owner, 2026-11-23) — the resignation's rule.
   if (rec.section === 'resignation' || rec.section === 'leave') return resignationWorkflow(fmt.workflow)
   if (rec.section === 'final_settlement') return FINAL_SETTLEMENT_WORKFLOW
-  return isWageChange(rec) ? withCeoLast(fmt.workflow) : fmt.workflow
+  if (!isWageChange(rec)) return fmt.workflow
+  // The employee reports to the CEO: the CEO IS the manager channel, so the management step is not a separate stop
+  // (owner, 2026-12-08: a pay change for a GM who reports to the CEO sat at "Management approval" and never reached
+  // the CEO's inbox). Stamped on the record when raised (`_ceoIsManager`), so its steps never move afterwards.
+  const direct = ((rec.data ?? {}) as Record<string, unknown>)[CEO_IS_MANAGER] === true
+  return withCeoLast(direct ? fmt.workflow.filter((st) => st.role !== 'management') : fmt.workflow)
 }
+
+/** Data key on a wage-change record whose employee reports to the CEO (see workflowOf). */
+export const CEO_IS_MANAGER = '_ceoIsManager'
 
 /** Attendance entries that stand. Draft, rejected and cancelled entries never
  *  reach payroll, a report or the dashboard. */

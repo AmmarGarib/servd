@@ -1199,6 +1199,15 @@ async function build() {
   } catch (err) {
     fastify.log.warn(`[hr] HR-raised step sweep skipped: ${(err as Error).message}`)
   }
+  // Pay changes for people who report to the CEO, still waiting at a separate management step (owner, 2026-12-08):
+  // the CEO is their manager channel — move them to the CEO once.
+  try {
+    const { forwardCeoReportWageChanges } = await import('./modules/hr/routes.js')
+    const n = await forwardCeoReportWageChanges()
+    if (n) fastify.log.info(`[hr] ${n} pay change(s) for people reporting to the CEO moved to the CEO`)
+  } catch (err) {
+    fastify.log.warn(`[hr] CEO-report pay change sweep skipped: ${(err as Error).message}`)
+  }
   // Modules taken away from every non-admin role (MODULE_REVOKES — e.g.
   // 'brands', CEO only since 2026-10-14) leave the saved rows and users'
   // moduleAllow once. Enforcement never waits on this (CEO_ONLY_MODULES are
