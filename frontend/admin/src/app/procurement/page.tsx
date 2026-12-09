@@ -1177,6 +1177,7 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
             setNewSupplier(null); setSupplierId(e.target.value)
           }} className={fi}>
             <option value="">No supplier yet (choose later)</option>
+            <option value="__new">+ Add a new supplier…</option>
             {/* servd's one supplier list; a supplier already picked that is not on it (an older draft) stays listed. */}
             {servd.map((m) => {
               // The company's own account when the listed one is it; another company's account → the servd supplier.
@@ -1185,7 +1186,6 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
               return <option key={m.id} value={v}>{m.name}</option>
             })}
             {suppliers.filter((s) => s.id === supplierId && !servd.some((m) => m.companySupplierId === s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            <option value="__new">+ New supplier…</option>
           </Select>
         </Field>
         {newSupplier && (
