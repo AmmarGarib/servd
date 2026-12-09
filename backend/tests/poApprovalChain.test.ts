@@ -601,8 +601,7 @@ describe('the requester sends it back; a partial delivery makes a second GRN', (
     expect(cf.statusCode, cf.body).toBe(201)
     const grnId2 = cf.json().grn.id as string
     expect(await prisma.goodsReceipt.findUniqueOrThrow({ where: { id: grnId2 } })).toMatchObject({ invoiceTaxCents: null, invoiceTaxAuthority: null })
-    // Finance cannot pass it without the tax; the buyer cannot set it; another company never sees it.
-    expect(code(await rawCall('finA', 'POST', `/procurement/grns/${grnId2}/finance-pass`))).toBe('TAX_REQUIRED')
+    // The buyer cannot set it; another company never sees it.
     expect((await call('buyerA', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_700 })).statusCode).toBe(403)
     expect((await call('finB', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_700 })).statusCode).toBe(404)
     const set = await call('finA', 'PUT', `/procurement/grns/${grnId2}/tax`, { taxCents: 1_700, taxAuthority: 'srb' })

@@ -2298,7 +2298,7 @@ contract `docs/pos-connector-api.md`; operator runbook `docs/TAX_SETUP.md`
   (`poWorkflow.ts mayGiveTax`); the forms have no tax box. `PUT /procurement/grns/:id/tax {taxCents, taxAuthority?,
   reason?}` (`setGrnTax`; finance holding `accounting` or the CEO, a member of the GRN's company — else 404; the buyer
   403). BEFORE approval: sets the GRN's figure (finance at finance_review; with the CEO → 409 `PULL_BACK_FIRST`, the CEO
-  may change it); finance's pass refuses a GRN with no figure (422 `TAX_REQUIRED` — 0 when the invoice carries none).
+  may change it); a GRN finance passes with no figure is passed at 0 (owner, 2026-12-09: "keep 0 sales tax as default and should not block verification" — REPLACES the 422 `TAX_REQUIRED`).
   AFTER approval, DOWN only, while the pay-back voucher is unpaid, reason ≥10: ONE transaction — `createTaxCreditTx`
   (`<bill>-TAX-n`, Dr 2010 / Cr the input-tax account), the GRN's figure, and the unpaid pay-back voucher's amount = what
   the bill now owes (audit `cash_voucher.tax_corrected`, `grn.tax_corrected`). Refused: void bill 409 `BILL_NOT_OPEN`

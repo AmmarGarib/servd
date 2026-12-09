@@ -381,9 +381,9 @@ export async function grnFinancePass(grnId: string, actor: Actor, note?: string 
   const r = await prisma.$transaction(async (tx) => {
     const g = await lockGrnTx(tx, grnId)
     if (g.grnStatus !== 'finance_review') throw new AppError('INVALID_STATE', `This GRN is ${String(g.grnStatus).replace(/_/g, ' ')} — not waiting for finance`, 409)
-    // Finance gives the invoice's sales tax (owner, 2026-12-08) — 0 when the invoice carries none, never left blank.
-    if (g.invoiceTaxCents == null) throw new AppError('TAX_REQUIRED', "Enter the sales tax on the supplier's invoice first — 0 if it carries none", 422)
-    await tx.goodsReceipt.update({ where: { id: grnId }, data: { grnStatus: 'ceo_review', financeCheckedById: actor.id, financeCheckedAt: now } })
+    // No sales tax entered = the invoice carries none (owner, 2026-12-09: "keep 0 sales tax as default and should not
+    // block verification"). Finance types a figure only when the invoice has one.
+    await tx.goodsReceipt.update({ where: { id: grnId }, data: { grnStatus: 'ceo_review', financeCheckedById: actor.id, financeCheckedAt: now, ...(g.invoiceTaxCents == null ? { invoiceTaxCents: 0 } : {}) } })
     await logGrnTx(tx, g.poId, actor.id, 'grn_finance_checked', { grnId, grnNumber: g.grnNumber, from: 'finance_review', to: 'ceo_review', ...(note?.trim() ? { note: note.trim().slice(0, 500) } : {}) })
     return { id: grnId, grnStatus: 'ceo_review' as const, returnCount: g.returnCount, tenantId: g.tenantId }
   })

@@ -62,7 +62,7 @@ export function GrnTaxForm({ grnId, tenantId, itemsCents, currentCents, authorit
       <p className="text-xs text-s-muted">
         {afterApproval
           ? <>The bill carries sales tax of {fmtPkrWhole(now)}. Enter the tax the supplier&rsquo;s invoice really shows. The difference is credited on the bill{payBack ? ', and the unpaid voucher is lowered to match' : ''}.</>
-          : <>Read it off the supplier&rsquo;s invoice — the buyer does not enter it. Put 0 if the invoice carries none.</>}
+          : <>Read it off the supplier&rsquo;s invoice — the buyer does not enter it. Leave it if the invoice carries none — it is taken as 0.</>}
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Field label="Sales tax on the invoice (PKR)" hint="0 if the invoice carries none">

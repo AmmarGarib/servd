@@ -693,7 +693,7 @@ function GrnDetail({ id, onClose }: { id: string; onClose: () => void }) {
       )}
       {(canFinance || canCeo) && (
         <div className="flex flex-wrap gap-2">
-          {canFinance && <Button size="sm" disabled={act.isPending || g.invoiceTaxCents == null} title={g.invoiceTaxCents == null ? 'Enter the sales tax on the invoice first (0 if none)' : undefined} onClick={() => act.mutate({ path: 'finance-pass' })}>Verified — to the CEO</Button>}
+          {canFinance && <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ path: 'finance-pass' })}>Verified — to the CEO</Button>}
           {canCeo && <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ path: 'approve' })}>Approve &amp; book the bill</Button>}
           <Button size="sm" variant="secondary" onClick={() => setReturning(true)}>Return to the buyer</Button>
         </div>
