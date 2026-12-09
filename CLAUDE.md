@@ -4302,3 +4302,13 @@ shipping.
   recovery or overtime (the settlement's figures counted them as taken). Locking is unchanged: only an APPROVED run is
   locked (the CEO, or finance holding `accounting`); a draft is never locked without the HR → finance → CEO steps.
   Tests: `tests/hrFinalSettlementLedger.test.ts`.
+- **Close an old payroll draft that was paid outside servd (owner, 2026-12-09: "yes build the close old draft button";
+  "September payroll was logged through manual entries, draft payroll run should not block F&F").** `POST
+  /hr/payroll/runs/:id/close-outside {reason ≥10}` (`hr/routes.ts`; the CEO, or finance holding `accounting` — the CEO
+  is told on the bell; a member of the run's company, else 404; HR 403). Only a DRAFT (409 `RUN_NOT_DRAFT`) of a month
+  EARLIER than one the company already booked through servd (422 `NOT_AN_OLD_MONTH`). POSTS NOTHING: status `locked`,
+  `paidAt` = the month's last day, `totals.closedOutside {at, byId, byEmail, reason}` — so it can never be marked paid
+  (409), no longer blocks a full & final, and the month-close `payroll` check skips it (`closeChecks.ts outside`).
+  `POST …/undo-close-outside {reason ≥10}` (CEO only) → back to a draft. Audit `hr.payroll.closed_outside(_undone)`.
+  Admin: "Close — paid outside servd" on a draft run, "Undo close" on a closed one. Tests:
+  `tests/hrFinalSettlementLedger.test.ts`.

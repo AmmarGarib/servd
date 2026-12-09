@@ -47,9 +47,11 @@ const payrollCheck: CloseCheck = {
 
     const runs = await db.hrPayrollRun.findMany({
       where: { tenantId, period: { in: months } },
-      select: { id: true, period: true, status: true },
+      select: { id: true, period: true, status: true, totals: true },
     })
     const runOf = new Map(runs.map((r) => [r.period, r]))
+    // Closed as paid outside servd (routes.ts close-outside): nothing is booked for it, by design.
+    const outside = new Set(runs.filter((r) => !!((r.totals ?? {}) as Record<string, unknown>)['closedOutside']).map((r) => r.id))
     // Booked at the CEO's approval (owner, 2026-11-01); an approved or locked run must have its live accrual.
     const locked = runs.filter((r) => r.status === 'locked' || r.status === 'approved')
     // A locked run with money must have its accrual on the books.
@@ -74,7 +76,7 @@ const payrollCheck: CloseCheck = {
     for (const m of months) {
       const run = runOf.get(m)
       if (run?.status === 'locked' || run?.status === 'approved') {
-        if (moneyOf.has(run.id) && !postedRefs.has(`${PAYROLL_ACCRUAL}:${run.id}`)) {
+        if (!outside.has(run.id) && moneyOf.has(run.id) && !postedRefs.has(`${PAYROLL_ACCRUAL}:${run.id}`)) {
           notPosted.push(m)
           unpostedCents += moneyOf.get(run.id) ?? 0
         }

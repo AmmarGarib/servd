@@ -54,7 +54,7 @@ const safeDocxPlaceholders = (b: Buffer): string[] => { try { return docxPlaceho
 import { CASH_REQUEST_PAID_FROM } from './advanceLoan.js'
 import { REPORTS, buildReport, reportXlsx, resolver, type ReportQuery } from './reports.js'
 import {
-  postPayrollAccrual, reversePayrollAccrual, postPayrollPayment, postLoanDisbursement, postFinalSettlementAccrual, postFinalSettlementPayment,
+  postPayrollAccrual, reversePayrollAccrual, liveRunAccrual, postPayrollPayment, postLoanDisbursement, postFinalSettlementAccrual, postFinalSettlementPayment,
   lockSettlement, FNF_ACCRUAL, FNF_PAYMENT, undoFinalSettlementPayment, type PayrollPayFrom,
 } from './ledger.js'
 import { reverseJournalEntry } from '../accounting/journal.js'
@@ -3354,6 +3354,64 @@ export async function hrRoutes(fastify: FastifyInstance) {
     })
     await audit({ category: 'identity', action: 'hr.payroll.lock', entity: 'HrPayrollRun', entityId: run.id, userId: req.staffUser!.id, userEmail: req.staffUser!.email, tenantId: run.tenantId, after: { period: run.period } })
     if (grant) await auditPayrollDecision(req, run, grant, 'lock')
+    return prisma.hrPayrollRun.findUnique({ where: { id: run.id } })
+  })
+
+  // Close an OLD draft that was paid outside servd (owner, 2026-12-09: "yes build the close old draft button").
+  // A leftover draft for a month whose wages never went through servd (paid before go-live) is closed WITHOUT booking
+  // anything: status locked, paidAt = the month's last day, totals.closedOutside = {at, byId, byEmail, reason}. Nothing
+  // is posted and it can never be marked paid (already paid) — the month's wages are whatever the books already hold.
+  // Only a DRAFT, and only a month EARLIER than one this company already booked through servd (a current payroll goes
+  // HR → finance → the CEO). The CEO, or finance holding 'accounting' (the CEO is told); the run's company, else 404.
+  // Undo (CEO only): back to a draft.
+  const closedOutsideOf = (totals: unknown) => ((totals ?? {}) as Record<string, unknown>)['closedOutside'] as { at: string; byId: string; byEmail: string | null; reason: string } | undefined
+  const closeOutsideActor = async (req: FastifyRequest, id: string) => {
+    const su = req.staffUser!
+    if (su.role !== 'admin' && su.role !== 'finance') throw new ForbiddenError('Only the CEO or finance closes an old payroll draft')
+    const run = await prisma.hrPayrollRun.findUnique({ where: { id } })
+    if (!run || !su.memberTenantIds.includes(run.tenantId)) throw new NotFoundError('HrPayrollRun', id)
+    if (su.role === 'finance') await requireModule('accounting')(req)
+    return { su, run }
+  }
+  fastify.post<{ Params: { id: string } }>('/payroll/runs/:id/close-outside', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
+    const { reason } = z.object({ reason: z.string().trim().min(10).max(500) }).parse(req.body ?? {})
+    const { su, run } = await closeOutsideActor(req, req.params.id)
+    if (run.status !== 'draft') throw new AppError('RUN_NOT_DRAFT', 'Only a draft payroll can be closed as paid outside servd', 409)
+    // An OLD month only: a later month of this company is already booked through servd.
+    const later = await prisma.hrPayrollRun.findMany({ where: { tenantId: run.tenantId, period: { gt: run.period }, status: { in: ['approved', 'locked'] } }, select: { id: true } })
+    let booked = false
+    for (const r of later) { if (await liveRunAccrual(prisma, run.tenantId, r.id)) { booked = true; break } }
+    if (!booked) throw new AppError('NOT_AN_OLD_MONTH', `Payroll ${run.period} is not an old month — no later payroll of this company is booked in servd. Send it through HR, finance and the CEO instead.`, 422)
+    const stamp = { at: new Date().toISOString(), byId: su.id, byEmail: su.email ?? null, reason }
+    const n = await prisma.hrPayrollRun.updateMany({
+      where: { id: run.id, status: 'draft' },
+      data: { status: 'locked', lockedAt: new Date(), paidAt: periodEnd(run.period), totals: { ...((run.totals ?? {}) as Record<string, unknown>), closedOutside: stamp } as Prisma.InputJsonValue },
+    })
+    if (n.count === 0) throw new AppError('RUN_NOT_DRAFT', 'This payroll is no longer a draft', 409)
+    await audit({ category: 'identity', action: 'hr.payroll.closed_outside', entity: 'HrPayrollRun', entityId: run.id, userId: su.id, userEmail: su.email, tenantId: run.tenantId, after: { period: run.period, reason }, metadata: { actorRole: su.role } })
+    if (su.role !== 'admin') {
+      queueStaffNotify(async () => {
+        const ceos = await ceosOf(run.tenantId)
+        await notifyStaffMany(ceos.map((userId) => ({
+          userId, tenantId: run.tenantId, kind: 'payroll.reopened' as const, severity: 'warning' as const,
+          title: `Old payroll draft ${run.period} closed by finance`,
+          body: `${su.email} closed it as paid outside servd — nothing was booked. Reason: ${reason}`,
+          link: `/hr/payroll/${run.id}`, entityType: 'HrPayrollRun', entityId: run.id, actorId: su.id,
+          dedupeKey: `payroll.closed_outside:${run.id}:${Date.now()}`,
+        })))
+      })
+    }
+    return prisma.hrPayrollRun.findUnique({ where: { id: run.id } })
+  })
+  fastify.post<{ Params: { id: string } }>('/payroll/runs/:id/undo-close-outside', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
+    const { reason } = z.object({ reason: z.string().trim().min(10).max(500) }).parse(req.body ?? {})
+    const { su, run } = await closeOutsideActor(req, req.params.id)
+    if (su.role !== 'admin') throw new ForbiddenError('Only the CEO undoes this')
+    if (run.status !== 'locked' || !closedOutsideOf(run.totals)) throw new AppError('NOT_CLOSED_OUTSIDE', 'This payroll was not closed as paid outside servd', 409)
+    const { closedOutside: _gone, ...rest } = (run.totals ?? {}) as Record<string, unknown>
+    const n = await prisma.hrPayrollRun.updateMany({ where: { id: run.id, status: 'locked' }, data: { status: 'draft', lockedAt: null, paidAt: null, totals: rest as Prisma.InputJsonValue } })
+    if (n.count === 0) throw new AppError('NOT_CLOSED_OUTSIDE', 'This payroll changed — refresh and try again', 409)
+    await audit({ category: 'identity', action: 'hr.payroll.closed_outside_undone', entity: 'HrPayrollRun', entityId: run.id, userId: su.id, userEmail: su.email, tenantId: run.tenantId, after: { period: run.period, reason } })
     return prisma.hrPayrollRun.findUnique({ where: { id: run.id } })
   })
 

@@ -163,6 +163,7 @@ export default function PayrollRunPage() {
   const [err, setErr] = useState('')
   const { userId, role, isHrAdmin, isPayrollApprover, isPayrollPayer, isFinanceReviewer } = useHrAccess()
   const [returning, setReturning] = useState<ReturnMode | null>(null)
+  const [closingOutside, setClosingOutside] = useState<'close' | 'undo' | null>(null)
   const [taxSlipId, setTaxSlipId] = useState<string | null>(null)
   const confirm = useConfirm()
   const { data, error: loadErr, isLoading } = useQuery({ queryKey: ['hr-payroll', id], queryFn: () => api.get<Detail>(`/hr/payroll/runs/${id}`) })
@@ -190,6 +191,7 @@ export default function PayrollRunPage() {
   const t = (run?.totals ?? {}) as Record<string, number>
   const warnings = (run?.totals?.['warnings'] as string[] | undefined) ?? []
   const payment = run?.totals?.['payment'] as RunPayment | undefined
+  const closedOutside = (run?.totals as Record<string, unknown> | undefined)?.['closedOutside'] as { reason: string } | undefined
   // Each sheet as CSV / Excel / PDF (the bank file's CSV is unchanged).
   const dl = (kind: string, label: string) => (
     <ExportMenu className={btnGhost} label={label} path={`/hr/payroll/runs/${id}/export.csv?kind=${kind}`} filename={`payroll-${run?.period}-${kind}`} onError={(m) => setErr(m)} />
@@ -286,6 +288,10 @@ export default function PayrollRunPage() {
           )}
           <div className="flex flex-wrap gap-2">
             {run.status === 'draft' && <>
+              {(role === 'admin' || (role === 'finance' && isFinanceReviewer)) && (
+                <button className={btnGhost} disabled={act.isPending} onClick={() => { setErr(''); setClosingOutside('close') }}
+                  title="For an old month whose wages were paid before servd: closes this draft and books nothing">Close — paid outside servd</button>
+              )}
               {isHrAdmin && <button className={btnGhost} disabled={act.isPending} onClick={() => act.mutate('recalculate')}>Recalculate from records</button>}
               {isHrAdmin && otLeft.count > 0 && <button className={btnGhost} disabled={addAllOt.isPending} onClick={() => addAllOt.mutate()}>{addAllOt.isPending ? 'Adding…' : `Add all available overtime (${Math.round(otLeft.hours * 100) / 100} h, ${rs(otLeft.cents)})`}</button>}
               {isHrAdmin && <button className={btn} disabled={act.isPending} onClick={() => void ask('send-to-finance')}>Send to finance</button>}
@@ -323,7 +329,15 @@ export default function PayrollRunPage() {
               <button className={btnGhost} onClick={() => setSplitting(true)}
                 title="Move part of this payroll cost to other companies through inter-company charges">Split to companies</button>
             )}
-            {run.paidAt && (
+            {closedOutside && (
+              <span className="text-xs font-bold self-center" style={{ color: 'var(--erp-warning)' }}>
+                Closed — paid outside servd, nothing booked. {closedOutside.reason}
+              </span>
+            )}
+            {closedOutside && role === 'admin' && (
+              <button className={btnGhost} onClick={() => { setErr(''); setClosingOutside('undo') }}>Undo close</button>
+            )}
+            {run.paidAt && !closedOutside && (
               <span className="text-xs text-success font-bold self-center">
                 Paid {day(payment?.paidOn ?? run.paidAt)}{payment ? ` — ${splitLine(payment.bank.cents, payment.bank.staff, payment.cash.cents, payment.cash.staff)}` : ''}{payment?.takenOver ? ` · ${rs(payment.takenOver.cents)} paid by another company (${payment.takenOver.note})` : ''}
               </span>
@@ -390,9 +404,43 @@ export default function PayrollRunPage() {
       {splitting && run && <CostSplitDialog payrollRunId={id} tenantId={run.tenantId} onClose={() => setSplitting(false)} />}
       {editing && run && <SlipModal key={`${editing.id}:${((editing.inputs['otRecordIds'] as string[] | undefined) ?? []).join(',')}:${Number(editing.inputs['otCents'] ?? 0)}`} slip={editing} period={run.period} draft={run.status === 'draft'} types={data?.deductionTypes ?? []} onClose={() => setEditingId(null)} />}
       {returning && run && <ReturnModal mode={returning} runId={run.id} period={run.period} onClose={() => setReturning(null)} />}
+      {closingOutside && run && <CloseOutsideModal mode={closingOutside} runId={run.id} period={run.period} onClose={() => setClosingOutside(null)} />}
       {taxSlip && run && <TaxModal slip={taxSlip} period={run.period} onClose={() => setTaxSlipId(null)} />}
       {paying && run && data && <PayRunModal runId={run.id} tenantId={run.tenantId} period={run.period} slips={data.payslips} onClose={() => setPaying(false)} />}
     </HrShell>
+  )
+}
+
+/** Close an OLD draft whose wages were paid outside servd — nothing is booked (owner, 2026-12-09) — or undo that (CEO). */
+function CloseOutsideModal({ mode, runId, period, onClose }: { mode: 'close' | 'undo'; runId: string; period: string; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [reason, setReason] = useState('')
+  const [err, setErr] = useState('')
+  const short = reason.trim().length < 10
+  const undo = mode === 'undo'
+  const send = useMutation({
+    mutationFn: () => api.post(`/hr/payroll/runs/${runId}/${undo ? 'undo-close-outside' : 'close-outside'}`, { reason: reason.trim() }),
+    onSuccess: () => { void qc.invalidateQueries(); onClose() },
+    onError: (e: Error) => setErr(e.message),
+  })
+  return (
+    <Modal title={undo ? `Undo the close of payroll ${period}` : `Close payroll ${period} — paid outside servd`} onClose={onClose} dirty={reason.trim().length > 0}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (!short && !send.isPending) send.mutate() }}>
+        <p className="text-xs text-white/60">{undo
+          ? 'The payroll goes back to a draft. Nothing was booked, so nothing is reversed.'
+          : 'Use this only for an old month whose wages were paid before servd. The draft is closed as paid and NOTHING is booked — no wages, no tax, no payment. It cannot be marked paid afterwards. For a real payroll, send it to finance instead.'}</p>
+        <label className="block">
+          <span className="block text-[11px] font-bold uppercase tracking-wider text-white/45 mb-1">Reason</span>
+          <textarea className={`${inp} min-h-[96px]`} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} aria-invalid={!!err || undefined} />
+        </label>
+        {short && reason.trim().length > 0 && <p className="text-xs text-s-amber">Write a little more — {10 - reason.trim().length} more character{10 - reason.trim().length === 1 ? '' : 's'} needed.</p>}
+        {err && <p className="text-xs text-s-red" role="alert">{err}</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" className={btn} disabled={short || send.isPending}>{send.isPending ? 'Saving…' : undo ? 'Undo close' : 'Close this draft'}</button>
+          <button type="button" className={btnGhost} onClick={onClose}>Cancel</button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

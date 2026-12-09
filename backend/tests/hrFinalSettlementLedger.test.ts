@@ -632,3 +632,36 @@ describe('a full & final is booked, paid and never pays a month twice', () => {
     expect(await entry(tenantA, `hr.final_settlement.accrual:${third}`)).not.toBeNull()
   })
 })
+
+describe('an old payroll draft paid outside servd is closed without booking anything', () => {
+  it('finance or the CEO closes it; nothing is posted; it cannot be paid; only the CEO undoes it; other companies get 404', async () => {
+    const mk = async (period: string) => (await prisma.hrPayrollRun.create({ data: { tenantId: tenantA, period, status: 'draft', settings: {}, createdById: users['hr']!.id } as never })).id
+    const old = await mk('2026-03')
+    const before = await prisma.journalEntry.count({ where: { tenantId: tenantA } })
+    const body = { reason: 'Paid by manual journal before servd payroll' }
+    expect((await call('hr', 'POST', `/payroll/runs/${old}/close-outside`, body)).statusCode).toBe(403)
+    expect((await call('ceoB', 'POST', `/payroll/runs/${old}/close-outside`, body)).statusCode).toBe(404)
+    expect((await call('fin', 'POST', `/payroll/runs/${old}/close-outside`, { reason: 'short' })).statusCode).toBe(400)
+    const r = await call('fin', 'POST', `/payroll/runs/${old}/close-outside`, body)
+    expect(r.statusCode, r.body).toBe(200)
+    expect(r.json().status).toBe('locked')
+    expect(r.json().paidAt).toBeTruthy()
+    expect(r.json().totals.closedOutside.reason).toBe(body.reason)
+    expect(await prisma.journalEntry.count({ where: { tenantId: tenantA } })).toBe(before)
+    // Already "paid": the pay route and a second close refuse, and still nothing is booked.
+    expect((await call('mgmt', 'POST', `/payroll/runs/${old}/paid`, {})).statusCode).toBe(409)
+    expect((await call('fin', 'POST', `/payroll/runs/${old}/close-outside`, body)).statusCode).toBe(409)
+    expect(await prisma.journalEntry.count({ where: { tenantId: tenantA } })).toBe(before)
+    // Undo: the CEO only.
+    expect((await call('fin', 'POST', `/payroll/runs/${old}/undo-close-outside`, body)).statusCode).toBe(403)
+    const u = await call('ceo', 'POST', `/payroll/runs/${old}/undo-close-outside`, body)
+    expect(u.statusCode, u.body).toBe(200)
+    expect([u.json().status, u.json().paidAt, u.json().totals.closedOutside]).toEqual(['draft', null, undefined])
+    // A month with no later booked payroll is not "old": refused.
+    const cur = await mk('2029-12')
+    const no = await call('ceo', 'POST', `/payroll/runs/${cur}/close-outside`, body)
+    expect(no.statusCode).toBe(422)
+    expect(no.json().error.code).toBe('NOT_AN_OLD_MONTH')
+    await prisma.hrPayrollRun.deleteMany({ where: { id: { in: [old, cur] } } })
+  })
+})
