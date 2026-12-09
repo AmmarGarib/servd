@@ -103,6 +103,8 @@ export const MODULE_PAGES: Partial<Record<ModuleId, ModulePage[]>> = {
     { label: 'Stock transfers', href: '/inventory/transfers', sub: true, hint: 'Move stock between two outlets of one company' },
     { label: 'Low stock', href: '/inventory/alerts', sub: true },
     { label: 'Prep list', href: '/kitchen/prep-list', sub: true },
+    // Owner, 2026-12-09: the batch log was only under Par board (collapsed) and could not be found.
+    { label: 'Prep batch log', href: '/inventory/prep', sub: true, hint: 'Record what the kitchen made — raw stock out, prep stock in' },
   ],
   // The par sheet's "Log a batch" / per-row "Log batch" open the prep batch
   // logger, so par_sheet holders (kitchen, expediter) open /inventory/prep too
@@ -112,7 +114,7 @@ export const MODULE_PAGES: Partial<Record<ModuleId, ModulePage[]>> = {
   par_sheet:      [
     { label: 'Par board', href: '/par-sheet', icon: 'clipboard', hint: 'Preps in portions: target, on hand, made today, still to prep' },
     { label: 'Prep list', href: '/kitchen/prep-list', sub: true },
-    { label: 'Log a prep batch', href: '/inventory/prep', sub: true },
+    { label: 'Prep batch log', href: '/inventory/prep', sub: true },
   ],
   procurement:    [
     { label: 'Procurement', href: '/procurement', icon: 'factory', hint: 'Purchase orders, bills, payments' },
