@@ -4295,3 +4295,10 @@ shipping.
   have an ingredient").** `components/procurement/SupplierCombo.tsx` (on `AnchoredMenu`): typing narrows servd's one
   supplier list; a name that is not on it offers "+ Add … as a new supplier" (Enter takes the first row), which opens
   the PO's own add-supplier strip with the name filled — the existing `POST /procurement/suppliers`. Frontend only.
+- **A leftover payroll draft from an EARLIER month no longer blocks a full & final (owner, 2026-12-09: a September draft
+  blocked a December settlement).** `hr/routes.ts approveSettlement`: an unfinished run (draft … approved) with the
+  leaver on it blocks (409 `FNF_PAYROLL_OPEN`) only when its month is AFTER — or there is no — locked payroll with the
+  leaver (it decides where the settlement's salary starts), or when an earlier one still carries the leaver's loan
+  recovery or overtime (the settlement's figures counted them as taken). Locking is unchanged: only an APPROVED run is
+  locked (the CEO, or finance holding `accounting`); a draft is never locked without the HR → finance → CEO steps.
+  Tests: `tests/hrFinalSettlementLedger.test.ts`.

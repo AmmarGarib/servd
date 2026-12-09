@@ -359,6 +359,32 @@ describe('a full & final is booked, paid and never pays a month twice', () => {
     expect(ok.json().data._salaryFrom).toBe('2026-10-01T00:00:00.000Z')
   })
 
+  it('an unfinished payroll from an EARLIER month than the last locked one does not block — unless it carries the leaver\'s loan or overtime', async () => {
+    // A second leaver: on a locked payroll for 2026-05 and a leftover DRAFT for 2026-04.
+    const emp = await prisma.hrEmployee.create({ data: { tenantId: tenantA, employeeCode: `EARLY-${Date.now()}`, fullName: 'Early Draft', status: 'resigned', joiningDate: D('2026-01-01'), lastWorkingDay: D('2026-06-10'), grossSalaryCents: RS(31000) } })
+    const mkRun = async (period: string, status: string, inputs: object) => {
+      const run = await prisma.hrPayrollRun.create({ data: { tenantId: tenantA, period, status, settings: {}, createdById: users['hr']!.id } as never })
+      await prisma.hrPayslip.create({ data: { tenantId: tenantA, runId: run.id, employeeId: emp.id, grossCents: RS(31000), earningsCents: RS(31000), deductionsCents: 0, eobiEmployeeCents: 0, eobiEmployerCents: 0, netCents: RS(31000), lines: [], inputs } as never })
+      return run.id
+    }
+    await mkRun('2026-05', 'locked', {})
+    const draft = await mkRun('2026-04', 'draft', { loans: [{ loanId: 'x', cents: 100 }] })
+    const rec = await prisma.hrRecord.create({ data: { tenantId: tenantA, section: 'final_settlement', employeeId: emp.id, status: 'submitted', formVersion: 1, endDate: D('2026-06-10'), data: {}, createdById: users['hr']!.id } as never })
+    const { approveSettlementForTest } = await import('../src/modules/hr/routes.js')
+    // Carrying a loan recovery: still blocked.
+    await expect(prisma.$transaction((tx) => approveSettlementForTest(tx as never, rec as never, users['ceo']!.id))).rejects.toMatchObject({ code: 'FNF_PAYROLL_OPEN' })
+    // Nothing of the leaver's on it but pay: it no longer blocks (whatever comes next is another rule's).
+    await prisma.hrPayslip.updateMany({ where: { runId: draft }, data: { inputs: {} } })
+    const r = await prisma.$transaction((tx) => approveSettlementForTest(tx as never, rec as never, users['ceo']!.id)).then(() => null, (e: { code?: string }) => e.code ?? 'ERR')
+    expect(r).not.toBe('FNF_PAYROLL_OPEN')
+    // A draft for a LATER month than the last locked one blocks as before.
+    await mkRun('2026-06', 'draft', {})
+    await expect(prisma.$transaction((tx) => approveSettlementForTest(tx as never, rec as never, users['ceo']!.id))).rejects.toMatchObject({ code: 'FNF_PAYROLL_OPEN' })
+    await prisma.hrPayslip.deleteMany({ where: { employeeId: emp.id } })
+    await prisma.hrPayrollRun.deleteMany({ where: { tenantId: tenantA, period: { in: ['2026-04', '2026-05', '2026-06'] } } })
+    await prisma.hrRecord.delete({ where: { id: rec.id } })
+  })
+
   it('books a balanced accrual in its own company\'s chart only, recovering the loan to zero', async () => {
     const e = await entry(tenantA, `hr.final_settlement.accrual:${fnf}`)
     expect(e).not.toBeNull()

@@ -799,24 +799,39 @@ export async function assertOnlySettlement(tx: Tx, rec: { id: string; tenantId: 
  * since "Calculate" (a run deleted, the last working day changed), the
  * figures are stale and the approval is refused. Then it is booked.
  */
+/** For tests only: the settlement approval rule on its own. */
+export const approveSettlementForTest = (tx: Tx, rec: HrRecord, postedBy: string) => approveSettlement(tx, rec, postedBy)
+
 async function approveSettlement(tx: Tx, rec: HrRecord, postedBy: string) {
   if (!rec.employeeId || !rec.endDate) throw new AppError('INCOMPLETE', 'Set the employee and the last working day first', 422)
   // ONE settlement per leaver: a second one would book (and pay) the same
   // salary and recover the same loan twice. Serialised per employee so two
   // approvals at the same moment cannot both pass.
   await assertOnlySettlement(tx, rec)
-  const open = await tx.hrPayslip.findFirst({
-    where: { tenantId: rec.tenantId, employeeId: rec.employeeId, run: { status: { in: ['draft', 'finance_review', 'finance_checked', 'approved'] } } },
-    select: { run: { select: { period: true, status: true } } },
-    orderBy: { run: { period: 'desc' } },
-  })
-  if (open) {
-    throw new AppError('FNF_PAYROLL_OPEN', `The ${open.run.period} payroll (${open.run.status}) includes this employee — lock it before approving the settlement, or delete it, calculate the settlement again and run that payroll after approval`, 409)
-  }
   const lastRun = await tx.hrPayrollRun.findFirst({
     where: { tenantId: rec.tenantId, status: 'locked', payslips: { some: { employeeId: rec.employeeId } } },
     orderBy: { period: 'desc' }, select: { period: true },
   })
+  // Unfinished payrolls with the leaver on them. One for a month AFTER their last locked payroll decides where the
+  // settlement's salary starts, so it must be final first. One for an EARLIER month (owner, 2026-12-09: a leftover
+  // September draft blocked a December settlement) cannot move that start — it blocks only when it carries the
+  // leaver's loan recovery or overtime, which the settlement's own figures already counted as taken.
+  const openSlips = await tx.hrPayslip.findMany({
+    where: { tenantId: rec.tenantId, employeeId: rec.employeeId, run: { status: { in: ['draft', 'finance_review', 'finance_checked', 'approved'] } } },
+    select: { inputs: true, run: { select: { period: true, status: true } } },
+    orderBy: { run: { period: 'desc' } },
+  })
+  for (const sl of openSlips) {
+    const earlier = !!lastRun && sl.run.period < lastRun.period
+    if (!earlier) {
+      throw new AppError('FNF_PAYROLL_OPEN', `The ${sl.run.period} payroll (${sl.run.status}) includes this employee — lock it before approving the settlement, or delete it, calculate the settlement again and run that payroll after approval`, 409)
+    }
+    const ot = (sl.inputs as Record<string, unknown> | null)?.['otRecordIds']
+    const carries = payslipLoanLines(sl.inputs).some((l) => l.cents > 0) || (Array.isArray(ot) && ot.length > 0)
+    if (carries) {
+      throw new AppError('FNF_PAYROLL_OPEN', `The ${sl.run.period} payroll (${sl.run.status}) still carries this employee's loan recovery or overtime — lock it before approving the settlement, or take them off that payroll and calculate the settlement again`, 409)
+    }
+  }
   const owedFrom = lastRun ? new Date(periodEnd(lastRun.period).getTime() + 1) : periodStart(periodOf(rec.endDate))
   const d = (rec.data ?? {}) as Record<string, unknown>
   const calc = d['_calc'] as SettlementCalc | undefined
