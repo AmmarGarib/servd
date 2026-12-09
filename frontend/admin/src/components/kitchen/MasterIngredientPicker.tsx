@@ -24,6 +24,8 @@ export interface MasterRow {
   purchaseUnitFactor: number
   /** Use-by (owner B6, 2026-10-26): deliveries carry a use-by date; shelf life (days) defaults it. */
   perishable?: boolean
+  /** Not a stock item (water, ice): in recipes, never taken from stock. */
+  notStocked?: boolean
   shelfLifeDays?: number | null
   pieceGrams?: number | null
   pieceLabel?: string | null

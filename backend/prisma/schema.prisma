@@ -2923,6 +2923,8 @@ model InventoryItem {
   // in step by the master PATCH, locked on the item); an unlinked item (a prep item, a legacy row) keeps its own.
   // perishable = a delivery line must carry a use-by date (422 USE_BY_REQUIRED at the dock) unless shelfLifeDays
   // gives the default (received day + shelfLifeDays). CHECK inventory_items_shelf_life_chk (1–3650, SQL only).
+  // Not a stock item (owner, 2026-12-09: "Water needs to be blacked out from stock") — mirrored from the master.
+  notStocked         Boolean   @default(false)
   perishable         Boolean   @default(false)
   shelfLifeDays      Int?
   createdAt          DateTime  @default(now())
@@ -3000,6 +3002,8 @@ model IngredientMaster {
   specFields         Json?
   // Use-by dates (owner B6, 2026-10-26): the DEFINITION of perishable + its shelf life in days (optional). Linked
   // company items mirror both (lib/ingredientMaster.ts MASTER_FIELDS). CHECK ingredient_masters_shelf_life_chk.
+  // Not a stock item (owner, 2026-12-09): water, ice — in recipes, never held, drawn, counted or bought as stock.
+  notStocked         Boolean  @default(false)
   perishable         Boolean  @default(false)
   shelfLifeDays      Int?
   // One piece of a weighed ingredient (owner, 2026-11-12: "its 1 slice of nurpur cheese not 1g"): a recipe line may be

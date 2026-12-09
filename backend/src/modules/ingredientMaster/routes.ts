@@ -98,6 +98,8 @@ const patchSchema = createSchema.omit({ groupId: true }).partial().extend({
   // One piece (a slice, a patty) of a weighed ingredient, in grams / ml — recipe lines can then be typed in pieces.
   pieceGrams: z.number().positive().max(100_000).nullable().optional(),
   pieceLabel: z.string().trim().max(20).nullable().optional(),
+  // Not a stock item (owner, 2026-12-09): water, ice — in recipes, never drawn, held, counted or received.
+  notStocked: z.boolean().optional(),
 })
 
 type MasterDb = Prisma.IngredientMasterGetPayload<object>
@@ -160,7 +162,7 @@ function shape(m: MasterDb, companyItemId: string | null, price?: MasterPrice | 
     shownUnit: displayUnitOf(m.stockUnit, m.priceUnit).unit,
     groupId: m.groupId, group: group ? groupShape(group) : null, allergens: m.allergens, yieldPct: m.yieldPct,
     purchaseUnit: m.purchaseUnit, purchaseUnitFactor: m.purchaseUnitFactor, spec: m.spec, specFields: m.specFields,
-    perishable: m.perishable, shelfLifeDays: m.shelfLifeDays,
+    perishable: m.perishable, shelfLifeDays: m.shelfLifeDays, notStocked: m.notStocked,
     pieceGrams: m.pieceGrams, pieceLabel: m.pieceLabel,
     status: m.status, mergedIntoId: m.mergedIntoId, createdAt: m.createdAt, updatedAt: m.updatedAt,
     companyItemId,
@@ -411,6 +413,14 @@ export async function ingredientMasterRoutes(fastify: FastifyInstance) {
         throw new AppError('MASTER_UNIT_IN_USE', 'Companies already stock, buy or cook this ingredient in its current unit — add a new ingredient in the new unit instead', 409)
       }
     }
+    if (body.notStocked === true && !before.notStocked && linkedIds.length > 0) {
+      // "Not a stock item" only for something nobody holds: stock already on hand would be stranded on the books.
+      const [lots, stocked] = await Promise.all([
+        prisma.stockLot.count({ where: { inventoryItemId: { in: linkedIds }, remainingQty: { gt: 0 } } }),
+        prisma.inventoryItem.count({ where: { id: { in: linkedIds }, currentStock: { gt: 0 } } }),
+      ])
+      if (lots + stocked > 0) throw new AppError('NOT_STOCKED_HAS_STOCK', 'A company still holds stock of this ingredient — count it to zero or use it up first, then mark it "Not a stock item"', 409)
+    }
     if (categoryChanges) {
       for (const t of new Set(linked.map((i) => i.tenantId).filter((x): x is string => !!x))) await ensureFifoReady(t)
     }
@@ -429,6 +439,7 @@ export async function ingredientMasterRoutes(fastify: FastifyInstance) {
           ...(body.specFields !== undefined && { specFields: body.specFields === null ? Prisma.DbNull : (body.specFields as Prisma.InputJsonValue) }),
           ...(body.status !== undefined && { status: body.status }),
           ...(body.perishable !== undefined && { perishable: body.perishable }),
+          ...(body.notStocked !== undefined && { notStocked: body.notStocked }),
           ...(body.shelfLifeDays !== undefined && { shelfLifeDays: body.shelfLifeDays }),
           ...(body.pieceGrams !== undefined && { pieceGrams: body.pieceGrams }),
           ...(body.pieceLabel !== undefined && { pieceLabel: body.pieceLabel?.trim() || null }),
@@ -460,8 +471,8 @@ export async function ingredientMasterRoutes(fastify: FastifyInstance) {
     await audit({
       category: 'identity', action: 'ingredient_master.update', entity: 'IngredientMaster', entityId: before.id,
       userId: req.staffUser!.id, userEmail: req.staffUser!.email ?? null, tenantId: null,
-      before: { name: before.name, stockUnit: before.stockUnit, category: before.category, allergens: before.allergens, yieldPct: before.yieldPct, purchaseUnit: before.purchaseUnit, purchaseUnitFactor: before.purchaseUnitFactor, spec: before.spec, perishable: before.perishable, shelfLifeDays: before.shelfLifeDays, status: before.status },
-      after: { name: after.name, stockUnit: after.stockUnit, category: after.category, allergens: after.allergens, yieldPct: after.yieldPct, purchaseUnit: after.purchaseUnit, purchaseUnitFactor: after.purchaseUnitFactor, spec: after.spec, perishable: after.perishable, shelfLifeDays: after.shelfLifeDays, status: after.status, linkedItems: linkedIds.length },
+      before: { name: before.name, stockUnit: before.stockUnit, category: before.category, allergens: before.allergens, yieldPct: before.yieldPct, purchaseUnit: before.purchaseUnit, purchaseUnitFactor: before.purchaseUnitFactor, spec: before.spec, perishable: before.perishable, shelfLifeDays: before.shelfLifeDays, notStocked: before.notStocked, status: before.status },
+      after: { name: after.name, stockUnit: after.stockUnit, category: after.category, allergens: after.allergens, yieldPct: after.yieldPct, purchaseUnit: after.purchaseUnit, purchaseUnitFactor: after.purchaseUnitFactor, spec: after.spec, perishable: after.perishable, shelfLifeDays: after.shelfLifeDays, notStocked: after.notStocked, status: after.status, linkedItems: linkedIds.length },
     })
     const mine = await companyItems(req, [after.id])
     return shape(after, mine.get(after.id) ?? null, costsHiddenFor(req) ? null : (await masterPricesMany([after.id])).get(after.id))

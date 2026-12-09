@@ -38,14 +38,14 @@ const REVIEWERS = new Set(['admin', 'fnb_manager'])
 interface Draft {
   name: string; unit: string; category: string; allergens: string; yieldPct: string
   purchaseUnit: string; purchaseUnitFactor: string; spec: string; specFields: Array<{ k: string; v: string }>
-  perishable: boolean; shelfLifeDays: string
+  perishable: boolean; shelfLifeDays: string; notStocked: boolean
   pieceGrams: string; pieceLabel: string
 }
 const draftOf = (m: MasterRow): Draft => ({
   name: m.name, unit: unitOf(m), category: m.category ?? '', allergens: m.allergens.join(', '), yieldPct: String(m.yieldPct),
   purchaseUnit: m.purchaseUnit ?? '', purchaseUnitFactor: String(m.purchaseUnitFactor),
   spec: m.spec ?? '', specFields: Object.entries(m.specFields ?? {}).map(([k, v]) => ({ k, v })),
-  perishable: !!m.perishable, shelfLifeDays: m.shelfLifeDays != null ? String(m.shelfLifeDays) : '',
+  notStocked: !!m.notStocked, perishable: !!m.perishable, shelfLifeDays: m.shelfLifeDays != null ? String(m.shelfLifeDays) : '',
   pieceGrams: m.pieceGrams != null ? String(m.pieceGrams) : '', pieceLabel: m.pieceLabel ?? '',
 })
 
@@ -157,9 +157,10 @@ export default function IngredientsPage() {
                 <tr key={m.id} className="border-t border-s-border hover:bg-s-bg-soft align-top">
                   <td className="px-2 py-1 text-s-text min-w-[11rem]">
                     <InlineText value={m.name} label={`Name of ${m.name}`} disabled={!canEdit} required onSave={cell(m, 'name')} />
-                    {(m.status === 'needs_review' || m.perishable) && (
+                    {(m.status === 'needs_review' || m.perishable || m.notStocked) && (
                       <div className="px-1 pb-1 flex flex-wrap gap-1">
                         {m.status === 'needs_review' && <span className="s-badge-purple text-[10px] px-1.5 py-0.5 rounded">needs review</span>}
+                        {m.notStocked && <span className="s-badge-muted text-[10px] px-1.5 py-0.5 rounded">not a stock item</span>}
                         {m.perishable && <span className="s-badge-teal text-[10px] px-1.5 py-0.5 rounded">perishable{m.shelfLifeDays ? ` · ${m.shelfLifeDays} d` : ''}</span>}
                       </div>
                     )}
@@ -255,6 +256,7 @@ function Editor({ master, canEdit, canPrice, isReviewer, onClose, onPriced }: { 
       purchaseUnit: d.purchaseUnit.trim() || null, purchaseUnitFactor: Number(d.purchaseUnitFactor) || 1,
       spec: d.spec.trim() || null,
       perishable: d.perishable,
+      notStocked: d.notStocked,
       shelfLifeDays: d.perishable && Number(d.shelfLifeDays) >= 1 ? Math.round(Number(d.shelfLifeDays)) : null,
       ...(unitFamily(d.unit).family === 'count' ? {} : { pieceGrams: Number(d.pieceGrams) > 0 ? Number(d.pieceGrams) : null, pieceLabel: d.pieceLabel.trim() || null }),
       specFields: d.specFields.filter((r) => r.k.trim()).length ? Object.fromEntries(d.specFields.filter((r) => r.k.trim()).map((r) => [r.k.trim(), r.v.trim()])) : null,
@@ -319,6 +321,10 @@ function Editor({ master, canEdit, canPrice, isReviewer, onClose, onPriced }: { 
             <Input inputMode="numeric" value={d.shelfLifeDays} onChange={set('shelfLifeDays')} disabled={!canEdit || !d.perishable} />
           </Field>
         </div>
+        <label className="flex items-start gap-2 text-sm text-s-text">
+          <input type="checkbox" className="mt-1" checked={d.notStocked} disabled={!canEdit} onChange={(e) => setD({ ...d, notStocked: e.target.checked })} />
+          <span>Not a stock item <span className="block text-xs text-s-muted">For water, ice and the like. It stays in recipes, but is never taken from stock, counted, put on a shopping list or received. Applies to every company.</span></span>
+        </label>
         {unitFamily(d.unit).family !== 'count' && (
           <div className="grid grid-cols-2 gap-3">
             <Field label="A piece is called" hint="Optional — e.g. slice, patty, bun">

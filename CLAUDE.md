@@ -4312,3 +4312,12 @@ shipping.
   `POST …/undo-close-outside {reason ≥10}` (CEO only) → back to a draft. Audit `hr.payroll.closed_outside(_undone)`.
   Admin: "Close — paid outside servd" on a draft run, "Undo close" on a closed one. Tests:
   `tests/hrFinalSettlementLedger.test.ts`.
+- **"Not a stock item" (owner, 2026-12-09: "Water needs to be blacked out from stock. Some ingredients are not a stock
+  item" → "A build it").** `IngredientMaster.notStocked` (servd-wide definition, a MASTER_FIELD mirrored to every linked
+  `InventoryItem.notStocked` through `applyMasterToItemsTx`; migration `20261209100000_not_stocked`). Set by MASTER_EDITORS
+  on `PATCH /ingredient-master/:id {notStocked}` (Ingredients sheet → edit → "Not a stock item"); turning it ON while any
+  company holds stock of it is 409 `NOT_STOCKED_HAS_STOCK`. ONE choke point: `stockLedger.ts consumeFifoTx` returns an empty
+  draw for it (sale, prep batch, waste — nothing taken, no shortfall, no value) and `addLotTx` refuses it (422
+  `NOT_A_STOCK_ITEM`). A prep batch never lists it as short (`crosschecks/routes.ts`), it is off the counts-due list and
+  the shopping list's demand. It stays on recipes (costed at its price, normally none). Separate from "Issued on
+  receipt" (bought, expensed at delivery, per company). Tests: `tests/notStockedIngredient.test.ts`.

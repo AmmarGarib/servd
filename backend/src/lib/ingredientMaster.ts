@@ -50,7 +50,7 @@ export function normalizeIngredientName(name: string): string {
  * answers 422 MASTER_FIELD_LOCKED). Its unit only needs the master's FAMILY.
  * perishable + shelfLifeDays (owner B6, 2026-10-26): use-by dates on deliveries — the definition is servd's.
  */
-export const MASTER_FIELDS = ['category', 'allergens', 'yieldPct', 'purchaseUnit', 'purchaseUnitFactor', 'perishable', 'shelfLifeDays'] as const
+export const MASTER_FIELDS = ['category', 'allergens', 'yieldPct', 'purchaseUnit', 'purchaseUnitFactor', 'perishable', 'shelfLifeDays', 'notStocked'] as const
 export type MasterField = (typeof MASTER_FIELDS)[number]
 
 /**
@@ -63,7 +63,7 @@ export type MasterField = (typeof MASTER_FIELDS)[number]
  *   • purchaseUnit + factor reach only items that buy in the master's buying unit (`buyingFrom`) — a company buying
  *     in its own unit ("bag") keeps it.
  */
-export const MIRRORED_FIELDS = ['allergens', 'yieldPct', 'perishable', 'shelfLifeDays'] as const satisfies readonly MasterField[]
+export const MIRRORED_FIELDS = ['allergens', 'yieldPct', 'perishable', 'shelfLifeDays', 'notStocked'] as const satisfies readonly MasterField[]
 
 /** A master's buying-unit factor (base units per buying unit) in an item's own stock unit. */
 export function factorForItemUnit(masterFactor: number, itemUnit: string): number {
@@ -85,6 +85,8 @@ export interface MasterRow {
   specFields: Prisma.JsonValue | null
   perishable: boolean
   shelfLifeDays: number | null
+  /** Not a stock item (water, ice): in recipes, never drawn, held or received. */
+  notStocked: boolean
   groupId?: string | null
   status: string
   mergedIntoId: string | null
@@ -251,8 +253,8 @@ export async function ensureCompanyItemForMasterTx(db: Db, tenantId: string, mas
   const id = randomUUID()
   const def = itemFieldsFromMaster(m) // THE copy rule for a new item (in the master's base unit)
   const inserted = await db.$executeRaw`
-    INSERT INTO inventory_items (id, "tenantId", name, unit, category, allergens, "yieldPct", "purchaseUnit", "purchaseUnitFactor", "masterIngredientId", perishable, "shelfLifeDays", kind, "updatedAt")
-    VALUES (${id}, ${tenantId}, ${name}, ${m.stockUnit}, ${def.category}, ${def.allergens}::text[], ${def.yieldPct}, ${def.purchaseUnit}, ${def.purchaseUnitFactor}, ${m.id}, ${def.perishable}, ${def.shelfLifeDays}::int, 'stock', now())
+    INSERT INTO inventory_items (id, "tenantId", name, unit, category, allergens, "yieldPct", "purchaseUnit", "purchaseUnitFactor", "masterIngredientId", perishable, "shelfLifeDays", "notStocked", kind, "updatedAt")
+    VALUES (${id}, ${tenantId}, ${name}, ${m.stockUnit}, ${def.category}, ${def.allergens}::text[], ${def.yieldPct}, ${def.purchaseUnit}, ${def.purchaseUnitFactor}, ${m.id}, ${def.perishable}, ${def.shelfLifeDays}::int, ${def.notStocked}, 'stock', now())
     ON CONFLICT ("tenantId", "masterIngredientId") WHERE "deletedAt" IS NULL AND "masterIngredientId" IS NOT NULL DO NOTHING`
   if (inserted > 0) {
     if (base) {
@@ -282,7 +284,7 @@ export function itemFieldsFromMaster(m: MasterRow, itemUnit: string = m.stockUni
 
 /** The MIRRORED_FIELDS of a master as item columns. */
 export function mirroredFieldsOf(m: Pick<MasterRow, MirroredField>): Pick<MasterRow, MirroredField> {
-  return { allergens: m.allergens, yieldPct: m.yieldPct, perishable: m.perishable, shelfLifeDays: m.shelfLifeDays }
+  return { allergens: m.allergens, yieldPct: m.yieldPct, perishable: m.perishable, shelfLifeDays: m.shelfLifeDays, notStocked: m.notStocked }
 }
 type MirroredField = (typeof MIRRORED_FIELDS)[number]
 

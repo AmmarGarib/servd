@@ -320,7 +320,7 @@ export async function crosschecksRoutes(fastify: FastifyInstance) {
     }
     const invItems = await prisma.inventoryItem.findMany({
       where: { id: { in: [...new Set([...body.inputs.map((i) => i.inventoryItemId), ...drawByItem.keys()])] }, deletedAt: null, tenantId },
-      select: { id: true, name: true, unit: true, issueOnReceipt: true },
+      select: { id: true, name: true, unit: true, issueOnReceipt: true, notStocked: true },
     })
     const invById = new Map(invItems.map((i) => [i.id, i]))
     if (subRecipe) {
@@ -328,7 +328,7 @@ export async function crosschecksRoutes(fastify: FastifyInstance) {
         if (!invById.has(id)) throw new AppError('INGREDIENT_NOT_IN_COMPANY', 'The recipe uses an ingredient of another company (or one in the Trash) — fix the recipe first', 422)
       }
       // Issued-on-receipt consumables (oil, salt) are cost of sales when delivered — never on lots, never drawn.
-      for (const id of [...drawByItem.keys()]) if (invById.get(id)!.issueOnReceipt) drawByItem.delete(id)
+      for (const id of [...drawByItem.keys()]) if (invById.get(id)!.issueOnReceipt || invById.get(id)!.notStocked) drawByItem.delete(id) // nor a "Not a stock item" (water)
       for (const [id, q] of drawByItem) inputs.push({ inventoryItemId: id, qtyPurchaseUnits: q, stockUnit: invById.get(id)!.unit, fromRecipe: true })
     } else {
       for (const i of body.inputs) {
@@ -340,7 +340,7 @@ export async function crosschecksRoutes(fastify: FastifyInstance) {
         }
         inputs.push({ ...i, qtyPurchaseUnits, stockUnit: inv.unit })
         // One draw per item (a document draws each item once — merge repeats).
-        if (qtyPurchaseUnits > 0) drawByItem.set(i.inventoryItemId, (drawByItem.get(i.inventoryItemId) ?? 0) + qtyPurchaseUnits)
+        if (qtyPurchaseUnits > 0 && !inv.notStocked) drawByItem.set(i.inventoryItemId, (drawByItem.get(i.inventoryItemId) ?? 0) + qtyPurchaseUnits)
       }
     }
 
@@ -603,7 +603,7 @@ export async function crosschecksRoutes(fastify: FastifyInstance) {
     const weekStart = parsePktStartOfDay(new Date(new Date(`${today}T00:00:00Z`).getTime() - dow * DAY_MS).toISOString().slice(0, 10))
     const items = await prisma.inventoryItem.findMany({
       // Non-food (expensed on receipt) is never counted either (owner, 2026-11-03).
-      where: { tenantId, deletedAt: null, issueOnReceipt: false, OR: [{ category: null }, { category: { not: 'non_food' } }] },
+      where: { tenantId, deletedAt: null, issueOnReceipt: false, notStocked: false, OR: [{ category: null }, { category: { not: 'non_food' } }] },
       select: { id: true, name: true, unit: true, countFrequency: true, kind: true },
       orderBy: { name: 'asc' },
     })

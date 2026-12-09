@@ -28,7 +28,7 @@ import { uploadRecordFiles, type PickedFile } from '@/components/files/recordFil
 import { useAuthStore } from '../../../store/auth'
 import { useManagerRoles } from '../../../lib/roles'
 
-interface InventoryItem { id: string; name: string; unit: string; currentStock: number }
+interface InventoryItem { id: string; name: string; unit: string; currentStock: number; notStocked?: boolean }
 interface DraftInput { inventoryItemId: string; qtyDrawn: number; unit: string }
 interface PrepBatch { id: string; itemName: string; actualYieldQty: number; expectedYieldQty: number | null; yieldVariancePct: number | null; createdAt: string; staffId: string; unit: string; recipeId?: string | null; drawValueCents?: number | null; locationId?: string | null; photoUrl?: string | null }
 interface OutletLite { id: string; name: string; isActive?: boolean }
@@ -97,8 +97,8 @@ export default function PrepBatchPage() {
 
   // Ingredient choices: the stock list when this login can read it, else the
   // ingredients of the company's sub-recipes (name + stock unit, no on-hand).
-  const ingredients = useMemo<Array<{ id: string; label: string; unit: string }>>(() => {
-    if (items.length > 0) return items.map((i) => ({ id: i.id, label: `${i.name} (${i.currentStock} ${i.unit})`, unit: i.unit }))
+  const ingredients = useMemo<Array<{ id: string; label: string; unit: string; notStocked?: boolean }>>(() => {
+    if (items.length > 0) return items.map((i) => ({ id: i.id, label: i.notStocked ? `${i.name} (not a stock item)` : `${i.name} (${i.currentStock} ${i.unit})`, unit: i.unit, notStocked: !!i.notStocked }))
     const seen = new Map<string, { id: string; label: string; unit: string }>()
     for (const p of preps) {
       for (const i of p.inputs) {
@@ -334,7 +334,7 @@ export default function PrepBatchPage() {
         <Section title="What did you use?">
           {inputs.length === 0 && <p className="text-xs text-white/35 italic">No ingredients yet. Add at least one.</p>}
           {inputs.map((inp, i) => (
-            <div key={i} className="grid grid-cols-[minmax(0,1fr)_84px_44px_auto] gap-2 items-center mt-2">
+            <div key={i} className={`grid grid-cols-[minmax(0,1fr)_84px_44px_auto] gap-2 items-center mt-2 ${itemById.get(inp.inventoryItemId)?.notStocked ? 'opacity-50' : ''}`} title={itemById.get(inp.inventoryItemId)?.notStocked ? 'Not a stock item — nothing is taken from stock for it' : undefined}>
               <Select value={inp.inventoryItemId}
                 onChange={(e) => patchInput(i, { inventoryItemId: e.target.value, unit: itemById.get(e.target.value)?.unit ?? '' })}
                 aria-label={`Ingredient ${i + 1}`} className={fieldCls}>

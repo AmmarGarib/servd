@@ -45,6 +45,7 @@ interface InventoryItem {
   countFrequency?: 'daily' | 'weekly'
   /** Use-by (owner B6, 2026-10-26): from servd's ingredient when linked (masterIngredientId), else the item's own. */
   perishable?: boolean
+  notStocked?: boolean
   shelfLifeDays?: number | null
   masterIngredientId?: string | null
   /** Kitchen floor view: the API took cost and supplier out (wave 3). */
@@ -1017,6 +1018,7 @@ export default function InventoryPage() {
                                     belongs to one company. Orphan rows always
                                     show "⚠ No company". */}
                                 <TenantChip tenant={item.tenant} tenantId={item.tenantId} tenants={tenants} />
+                                {item.notStocked && <span className="s-badge-muted" title="Set on the Ingredients sheet — never taken from stock, counted or received">Not a stock item</span>}
                                 {item.issueOnReceipt && <span className="s-badge-muted" title="Each delivery goes straight to cost of sales">Issued on receipt</span>}
                                 {item.issueOnReceipt && canIor && item.tenantId && item.currentStock > 0 && (
                                   <button type="button" disabled={issueOnHand.isPending}

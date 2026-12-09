@@ -224,7 +224,7 @@ export async function lockItemsTx(tx: Tx, itemIds: string[]): Promise<void> {
 }
 
 const ITEM_SELECT = {
-  id: true, tenantId: true, name: true, unit: true, category: true, currentStock: true, unitCostCents: true, issueOnReceipt: true,
+  id: true, tenantId: true, name: true, unit: true, category: true, currentStock: true, unitCostCents: true, issueOnReceipt: true, notStocked: true,
 } satisfies Prisma.InventoryItemSelect
 
 interface StockItem {
@@ -236,6 +236,7 @@ interface StockItem {
   currentStock: number
   unitCostCents: number | null
   issueOnReceipt: boolean
+  notStocked: boolean
 }
 
 function crossCompany(what: string): AppError {
@@ -614,6 +615,8 @@ export async function consumeFifoTx(tx: Tx, a: {
   if (!Number.isFinite(a.qty) || a.qty < 0) throw new AppError('INVALID_QTY', 'A stock quantity must be zero or more', 422)
 
   const item = await itemForWrite(tx, a.inventoryItemId, a.tenantId)
+  // Not a stock item (water, ice — owner, 2026-12-09): nothing is drawn, nothing is short, nothing is valued.
+  if (item.notStocked) return { takenQty: 0, shortfallQty: 0, valueCents: 0, rows: [] }
   // Non-food holds no stock (expensed on receipt): nothing to waste, count off, ship or return. (A sale never draws
   // it — a recipe refuses non-food lines.)
   if (a.kind !== 'sale' && isNonFoodCategory(item.category)) {
@@ -1135,6 +1138,7 @@ export async function addLotTx(tx: Tx, a: {
   if (!Number.isFinite(a.qty) || !(a.qty > STOCK_EPS)) throw new AppError('INVALID_QTY', 'A stock lot needs a quantity above zero', 422)
   if (!Number.isInteger(a.unitCostCents) || a.unitCostCents < 0) throw new AppError('INVALID_COST', 'A unit cost must be whole paisa, zero or more', 422)
   const item = await itemForWrite(tx, a.inventoryItemId, a.tenantId)
+  if (item.notStocked) throw new AppError('NOT_A_STOCK_ITEM', `${item.name} is marked "Not a stock item" on the Ingredients sheet — it is never received or held as stock. Untick it there first if you do buy it.`, 422)
   // An ingredient parked in the Trash (Sourcing clean-up, inventory/unusedCleanup.ts) takes no new stock: it would
   // hold value no sheet shows. Read under the item lock, so a clean-up that committed first is seen.
   if (a.kind !== 'fifo_cutover' && await tx.inventoryItem.count({ where: { id: item.id, deletedAt: { not: null } } })) {
