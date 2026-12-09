@@ -22,6 +22,7 @@ import { canOpenPath } from '../../lib/moduleCatalog'
 import { usePermissions } from '../../hooks/useCan'
 import { stockErrorText } from '../../lib/stockUi'
 import { Select } from '@/components/ui/Select'
+import { SupplierCombo } from '../../components/procurement/SupplierCombo'
 import { Modal } from '../../components/ui/Modal'
 import { FormField } from '../../components/ui/FormField'
 import { NumberField } from '../../components/ui/NumberField'
@@ -1172,21 +1173,19 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
             }} />
         )}
         <Field label="Supplier">
-          <Select value={newSupplier ? '__new' : supplierId} onChange={(e) => {
-            if (e.target.value === '__new') { setNewSupplier({ name: '', phone: '' }); return }
-            setNewSupplier(null); setSupplierId(e.target.value)
-          }} className={fi}>
-            <option value="">No supplier yet (choose later)</option>
-            <option value="__new">+ Add a new supplier…</option>
-            {/* servd's one supplier list; a supplier already picked that is not on it (an older draft) stays listed. */}
-            {servd.map((m) => {
-              // The company's own account when the listed one is it; another company's account → the servd supplier.
-              const acctTenant = m.companySupplierId ? suppliers.find((x) => x.id === m.companySupplierId)?.tenantId : null
-              const v = poCompany && m.companySupplierId && acctTenant && acctTenant !== poCompany ? `master:${m.id}` : servdPickValue(m)
-              return <option key={m.id} value={v}>{m.name}</option>
-            })}
-            {suppliers.filter((s) => s.id === supplierId && !servd.some((m) => m.companySupplierId === s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
+          {/* Type to search servd's one supplier list; no match → add it (owner, 2026-12-09). A supplier already picked that
+              is not on the list (an older draft) stays listed. */}
+          <SupplierCombo className={fi} value={supplierId}
+            options={[
+              ...servd.map((m) => {
+                // The company's own account when the listed one is it; another company's account → the servd supplier.
+                const acctTenant = m.companySupplierId ? suppliers.find((x) => x.id === m.companySupplierId)?.tenantId : null
+                return { value: poCompany && m.companySupplierId && acctTenant && acctTenant !== poCompany ? `master:${m.id}` : servdPickValue(m), label: m.name }
+              }),
+              ...suppliers.filter((x) => x.id === supplierId && !servd.some((m) => m.companySupplierId === x.id)).map((x) => ({ value: x.id, label: x.name })),
+            ]}
+            onPick={(v) => { setNewSupplier(null); setSupplierId(v) }}
+            onAddNew={(name) => setNewSupplier({ name, phone: '' })} />
         </Field>
         {newSupplier && (
           <div className="col-span-2 sm:col-span-4 flex flex-wrap items-center gap-2 rounded-lg border border-s-border p-2">

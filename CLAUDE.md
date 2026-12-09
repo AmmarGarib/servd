@@ -4291,3 +4291,7 @@ shipping.
   ingredients master list").** Added once: its account opens in the company in view (the all-companies view asks which
   one, for the opening balance and terms); another company's account opens by itself on first use. Never a copy per
   company from the form.
+- **The PO form's supplier box is type-to-search (owner, 2026-12-09: "add new supplier in dropdown like I do when I dont
+  have an ingredient").** `components/procurement/SupplierCombo.tsx` (on `AnchoredMenu`): typing narrows servd's one
+  supplier list; a name that is not on it offers "+ Add … as a new supplier" (Enter takes the first row), which opens
+  the PO's own add-supplier strip with the name filled — the existing `POST /procurement/suppliers`. Frontend only.
