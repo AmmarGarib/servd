@@ -206,7 +206,39 @@ export async function mediaRoutes(fastify: FastifyInstance) {
         conceptId:   z.string().min(1).optional(),
         fontFamily:  z.string().max(120).optional(),
       }).parse(req.query)
-      return presignMediaUpload(req, q, req.staffUser?.tenantId ?? null)
+      // Picked from an editor ("all=1"): servd's own pages and kit are not one company's, so an upload made with no
+      // company in view lands in the first company the person belongs to — never refused for want of a company.
+      const own = req.staffUser?.memberTenantIds ?? []
+      const tenantId = req.staffUser?.tenantId ?? (req.query['all'] === '1' ? own[0] ?? null : null)
+      return presignMediaUpload(req, q, tenantId)
+    },
+  )
+
+  // POST /media/:id/file {dataBase64} — the file goes through the API when the browser could not reach file storage
+  // itself (owner, 2026-12-09: a logo upload was refused by the bucket's CORS rules). Only the uploader's own
+  // just-made asset, in a company they belong to; images and fonts only (≤ 15 MB) — videos stay direct.
+  fastify.post<{ Params: { id: string } }>(
+    '/:id/file',
+    { preHandler: requireAuth(...ALL_STAFF), bodyLimit: 22 * 1024 * 1024 },
+    async (req) => {
+      const { dataBase64 } = z.object({ dataBase64: z.string().min(1) }).parse(req.body)
+      const asset = await prisma.mediaAsset.findFirst({
+        where: { id: req.params.id, uploadedById: req.staffUser!.id, tenantId: { in: req.staffUser!.memberTenantIds ?? [] } },
+        select: { id: true, key: true, contentType: true, kind: true, createdAt: true },
+      })
+      if (!asset || !asset.key) throw new NotFoundError('MediaAsset', req.params.id)
+      if (asset.kind === 'video') throw new AppError('VIDEO_UPLOADS_DIRECT', 'Videos are uploaded straight to file storage', 422)
+      if (Date.now() - asset.createdAt.getTime() > 15 * 60_000) throw new AppError('UPLOAD_EXPIRED', 'This upload has expired — start it again', 409)
+      const body = Buffer.from(dataBase64, 'base64')
+      if (body.length === 0) throw new AppError('FILE_EMPTY', 'The file is empty', 422)
+      if (body.length > 15 * 1024 * 1024) throw new AppError('FILE_TOO_LARGE', 'Files sent this way must be 15 MB or less', 422)
+      const { putObjectFromServer } = await import('../../lib/storage.js')
+      try { await putObjectFromServer(asset.key, asset.contentType, body) }
+      catch (err) {
+        req.log.error({ err, assetId: asset.id }, 'media server-side upload failed')
+        throw new AppError('STORAGE_REFUSED', 'File storage refused the upload from the server too. Ask IT to check the storage (R2) keys and bucket.', 502)
+      }
+      return { ok: true }
     },
   )
 
@@ -223,7 +255,9 @@ export async function mediaRoutes(fastify: FastifyInstance) {
 
       const assets = await prisma.mediaAsset.findMany({
         where: {
-          ...(await scopeTenantWhere(req, 'read')),
+          // all=1 (an editor's picker): every company the person belongs to, whatever company is in view — servd's own
+          // pages and kit are not one company's. Never wider than their own companies.
+          ...(q['all'] === '1' ? { tenantId: { in: req.staffUser!.memberTenantIds ?? [] } } : await scopeTenantWhere(req, 'read')),
           // Clock-in selfies and waste-log evidence photos share the upload
           // path; they are not library content (the waste log links its own).
           ...(cat && CATEGORIES.includes(cat as typeof CATEGORIES[number]) ? { category: cat } : { category: { notIn: ['clockin', 'waste'] } }),

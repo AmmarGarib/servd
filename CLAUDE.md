@@ -4279,3 +4279,15 @@ shipping.
   person sends on adds a reader there. Admin: `components/approvals/SentByMe.tsx` above "Decided by you". Tests:
   `tests/approvalsSent.test.ts`.
 
+- **Library uploads fall back through the API; an editor's picker is not company-filtered (owner, 2026-12-09: a logo
+  upload to the servd kit was refused by file storage, and "company filter cannot apply to stuff relating to servd").**
+  `LibraryPanel` in pick mode sends `all=1`: `GET /media?all=1` lists every company the person belongs to (never wider),
+  whatever company is in view, and an upload with no company in view lands in their first company. When the browser
+  gets no answer from file storage (bucket CORS), an image / font ≤ 15 MB is sent as `POST /media/:id/file
+  {dataBase64}` (the uploader's own asset, made in the last 15 minutes, a member company — else 404; videos 422
+  `VIDEO_UPLOADS_DIRECT`; storage refusal 502 `STORAGE_REFUSED`) and the API puts it at the signed key
+  (`lib/storage.ts putObjectFromServer`). Tests: `tests/mediaPickerUpload.test.ts`.
+- **The New Supplier form has no company ticks (owner, 2026-12-09: "I want suppliers to belong to servd like
+  ingredients master list").** Added once: its account opens in the company in view (the all-companies view asks which
+  one, for the opening balance and terms); another company's account opens by itself on first use. Never a copy per
+  company from the form.

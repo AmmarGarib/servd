@@ -176,6 +176,8 @@ export function LibraryPanel({
   if (brand) params.set('conceptId', brand)
   if (tag) params.set('tag', tag)
   if (q) params.set('q', q)
+  // Picking for a page or kit: every company you belong to, whatever company is in view (servd's pages are not one company's).
+  if (mode === 'pick') params.set('all', '1')
   const qs = params.toString()
 
   const { data: raw, isLoading, isError } = useQuery<RawAsset[] | { data: RawAsset[] }>({
@@ -236,7 +238,7 @@ export function LibraryPanel({
       {/* Add */}
       <div className="flex flex-wrap items-start gap-3">
         {uploadKinds.length > 0 && (
-          <UploadBar kinds={uploadKinds} concepts={concepts} defaultBrand={brand} onDone={invalidate} />
+          <UploadBar kinds={uploadKinds} concepts={concepts} defaultBrand={brand} onDone={invalidate} anyCompany={mode === 'pick'} />
         )}
         {allowedKinds.includes('copy') && (
           <button
@@ -404,7 +406,8 @@ function AssetPreview({ asset: a }: { asset: LibraryAsset }) {
 
 // ─── Upload ────────────────────────────────────────────────────────────────────
 
-function UploadBar({ kinds, concepts, defaultBrand, onDone }: {
+function UploadBar({ kinds, concepts, defaultBrand, onDone, anyCompany }: {
+  anyCompany?: boolean
   kinds: Kind[]
   concepts: ConceptLite[]
   defaultBrand: string
@@ -433,6 +436,7 @@ function UploadBar({ kinds, concepts, defaultBrand, onDone }: {
     if (tagList.length) params.set('tags', tagList.join(','))
     if (brand) params.set('conceptId', brand)
     if (fontFamily) params.set('fontFamily', fontFamily)
+    if (anyCompany) params.set('all', '1')
 
     const { uploadUrl, assetId } = await api.get<{ uploadUrl: string; publicUrl: string; assetId?: string }>(`/media/upload-url?${params}`)
       .catch((err: unknown) => {
@@ -445,7 +449,23 @@ function UploadBar({ kinds, concepts, defaultBrand, onDone }: {
       await cleanUp()
       throw new StorageNotConfiguredError(STORAGE_MISSING)
     }
-    const put = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': contentType } }).catch(() => null)
+    let put = await fetch(uploadUrl, { method: 'PUT', body: file, headers: { 'Content-Type': contentType } }).catch(() => null)
+    // No answer from file storage (its CORS rules refuse this site): send the file through servd instead.
+    if (!put && assetId && kind !== 'video' && file.size <= 15 * 1024 * 1024) {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader()
+        r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
+        r.onerror = () => reject(new Error(`${file.name}: could not read the file`))
+        r.readAsDataURL(file)
+      })
+      try {
+        await api.post(`/media/${assetId}/file`, { dataBase64 })
+        put = new Response(null, { status: 200 })
+      } catch (err) {
+        await cleanUp()
+        throw new Error(`${file.name}: ${err instanceof ApiError ? err.message : 'the upload did not go through'}`)
+      }
+    }
     if (!put || !put.ok) {
       await cleanUp()
       // No answer at all is almost always the storage bucket refusing this

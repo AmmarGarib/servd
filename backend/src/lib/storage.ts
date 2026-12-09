@@ -48,3 +48,11 @@ export async function getSignedUploadUrl(filename: string, contentType: string, 
 
   return { uploadUrl, publicUrl, key }
 }
+
+/**
+ * Server-side upload of a file to a key that was already signed for it — the fallback when the browser cannot reach
+ * file storage directly (the bucket's CORS rules refuse the admin site). Same bucket, same key, same content type.
+ */
+export async function putObjectFromServer(key: string, contentType: string, body: Buffer): Promise<void> {
+  await client.send(new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: contentType, Body: body }))
+}
