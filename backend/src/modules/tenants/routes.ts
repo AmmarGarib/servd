@@ -822,6 +822,8 @@ async function mergeMoneyAndHrTables(tx: MergeTx, src: string, dst: string, srcS
     tx.costSplit, tx.costSplitShare,
     // The buyers list (owner, 2026-11-10): follows its company (twins dropped above).
     tx.poBuyer,
+    // Events (owner, 2026-12-10): an event and its cost lines follow their company.
+    tx.businessEvent, tx.businessEventCost,
     // Journals between companies (owner, 2026-11-12): a draft follows the company it waits in (sourceTenantId and an
     // account's relatedTenantId are moved below).
     tx.intercompanyJournalDraft,

@@ -147,6 +147,7 @@ import { discountRoutes } from './modules/discounts/routes.js'
 import { qrCodeRoutes } from './modules/qrcodes/routes.js'
 import { recipeRoutes } from './modules/recipes/routes.js'
 import { procurementRoutes } from './modules/procurement/routes.js'
+import { eventRoutes } from './modules/events/routes.js'
 import { grniRoutes } from './modules/procurement/grniRoutes.js'
 import { reconciliationRoutes } from './modules/reconciliation/routes.js'
 import { allocationRoutes } from './modules/allocations/routes.js'
@@ -528,6 +529,7 @@ async function build() {
       await api.register(qrCodeRoutes, { prefix: '/qrcodes' })
       await api.register(recipeRoutes, { prefix: '/recipes' })
       await api.register(procurementRoutes, { prefix: '/procurement' })
+      await api.register(eventRoutes, { prefix: '/business-events' })
       // Received, not billed (GRNI 2015): open receipt lines, CEO write-offs.
       await api.register(grniRoutes, { prefix: '/procurement/grni' })
       await api.register(reconciliationRoutes, { prefix: '/reconciliation' })

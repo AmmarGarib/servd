@@ -119,6 +119,8 @@ export const MODULE_PAGES: Partial<Record<ModuleId, ModulePage[]>> = {
   procurement:    [
     { label: 'Procurement', href: '/procurement', icon: 'factory', hint: 'Purchase orders, bills, payments' },
     { label: 'Receiving', href: '/procurement/receiving', sub: true },
+    // Events (owner, 2026-12-10): POs and vouchers tagged to an event, its sales, and the result.
+    { label: 'Events', href: '/finance/events', sub: true, hint: 'What an event cost, what it sold, and whether it made money' },
     // Kitchen flow (owner, 2026-10-26, part E): what the prep list needs → draft POs; what we buy and how (K6).
     { label: 'Shopping list', href: '/kitchen/shopping-list', sub: true, hint: 'What the prep list needs, less stock and orders — by supplier, with specs' },
     { label: 'Spec list', href: '/kitchen/spec-list', sub: true, hint: 'What we buy and how it must come, by supplier' },
@@ -165,6 +167,7 @@ export const MODULE_PAGES: Partial<Record<ModuleId, ModulePage[]>> = {
     { label: 'Accounting', href: '/accounting', icon: 'chart' },
     // Finance reviews and pays the intern stipend payroll (backend GATED_PREFIXES: /hr/interns/payroll = staff_hr | accounting).
     { label: 'Intern stipends', href: '/hr/interns/payroll', sub: true, hint: 'Review and pay the monthly intern stipends' },
+    { label: 'Events', href: '/finance/events', sub: true, hint: 'What an event cost, what it sold, and whether it made money' },
     { label: 'Ledger', href: '/accounting/ledger', sub: true },
     { label: 'Journals', href: '/accounting/journal', sub: true },
     { label: 'Journal requests', href: '/accounting/journal?tab=requests', sub: true },

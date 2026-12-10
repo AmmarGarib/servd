@@ -4353,3 +4353,15 @@ shipping.
   (members of the GRN's company), only while the GRN is `finance_review` | `buyer_fix` — 403 `GRN_UNDO_NOT_YOURS`
   for anyone else, 409 `GRN_PAST_FINANCE` once finance has checked it (then finance or the CEO). Where the caller has
   no right the panel says who does. An approved GRN: void the bill. Tests: `tests/poApprovalChain.test.ts`.
+- **Events: what an event cost, what it sold, did it make money (owner, 2026-12-10: "an events section. Where I can
+  select relevant PO and expenses to log as event expenditure and then end of event can log sales").** Contract: header
+  of `backend/src/modules/events/routes.ts`; API `/business-events` (buying team + managers + finance; GATED
+  `procurement | accounting`); tables `business_events` / `business_event_costs` (tenantId = the event's company, RLS,
+  merge repoint; migration `20261210120000_business_events`). A LABEL + REPORT ONLY — nothing posts and no ledger
+  report reads it. A cost line is a PO or a cash voucher of the event's company (amount read LIVE; a cancelled PO / a
+  rejected, cancelled or voided voucher counts 0) or a typed "other cost". A document sits on ONE event (409
+  `ALREADY_ON_EVENT`); a voucher that is a PO's advance / pay-back is never added on its own (422
+  `VOUCHER_BELONGS_TO_PO`). Closing takes the event's sales (typed, before sales tax — the till still books real
+  sales); reopen / cancel need a reason ≥10. Not built: tagging till bills to an event, stock taken from the kitchen
+  (use "other cost"). The marketing calendar's `ContentEvent` is planning only — a different thing. Admin:
+  `/finance/events` (sidebar: Procurement → Events, Accounting → Events). Tests: `tests/businessEvents.test.ts`.

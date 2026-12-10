@@ -632,6 +632,8 @@ const GATED_PREFIXES: Array<{ prefix: string; anyOf: string[]; readAnyOf?: strin
   { prefix: '/procurement/purchase-orders', anyOf: ['procurement', 'accounting'] },
   { prefix: '/procurement/buyers',          anyOf: ['procurement'], readAnyOf: ['procurement', 'accounting'] },
   { prefix: '/procurement/my-tasks',        anyOf: ['procurement', 'accounting'] },
+  // Events (owner, 2026-12-10): POs / vouchers tagged to an event + its sales — the buying team and finance.
+  { prefix: '/business-events',             anyOf: ['procurement', 'accounting'] },
   // 'capital' reads the supplier picker (?view=picker) of the OpEx / CapEx
   // forms (vendor, filer status, WHT section). Finance adds and edits suppliers with 'accounting' (owner, 2026-12-08);
   // the routes' own requireApWriterModule keeps every other role to 'procurement'.

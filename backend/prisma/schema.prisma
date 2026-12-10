@@ -3572,6 +3572,52 @@ model PoBuyer {
   @@map("po_buyers")
 }
 
+/// Events (owner, 2026-12-10: "an events section. Where I can select relevant PO and expenses to log as event
+/// expenditure and then end of event can log sales. So we see if event was profitable or not"). modules/events.
+/// A LABEL + report only: nothing here posts, and no ledger report reads it. tenantId = the event's company.
+model BusinessEvent {
+  id          String    @id @default(uuid())
+  tenantId    String
+  conceptId   String? // the brand it was run under (plain id, the company's own)
+  name        String
+  venue       String?
+  startDate   DateTime  @db.Date
+  endDate     DateTime? @db.Date
+  notes       String?
+  status      String    @default("open") // open | closed | cancelled
+  salesCents  BigInt? // typed at the end of the event, EXCLUDING sales tax — a figure for this report, never a posting
+  salesNote   String?
+  closedAt    DateTime?
+  closedById  String?
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  costs       BusinessEventCost[]
+
+  @@index([tenantId, status])
+  @@map("business_events")
+}
+
+/// One cost of an event: a PO or a cash voucher of the event's company (its amount is read LIVE from the document),
+/// or a typed line. A document sits on ONE event (unique kind + refId; NULL refIds — typed lines — never clash).
+model BusinessEventCost {
+  id          String        @id @default(uuid())
+  tenantId    String
+  eventId     String
+  kind        String // purchase_order | cash_voucher | manual
+  refId       String?
+  description String?
+  amountCents BigInt        @default(0) // typed lines only
+  addedById   String?
+  createdAt   DateTime      @default(now())
+  event       BusinessEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([kind, refId])
+  @@index([tenantId])
+  @@index([eventId])
+  @@map("business_event_costs")
+}
+
 model PurchaseOrder {
   id           String    @id @default(uuid())
   supplierId   String
