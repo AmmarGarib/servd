@@ -26,6 +26,7 @@ import { z } from 'zod'
 import { prisma } from '../../lib/prisma.js'
 import { requireAuth, ALL_STAFF, ADMIN_ONLY } from '../auth/middleware.js'
 import { AppError, NotFoundError } from '../../lib/errors.js'
+import { pktDateWindow } from '../../lib/dateWindow.js'
 import { receiptExpenseAccountOk } from './receiving.js'
 import { audit } from '../../lib/audit.js'
 import { resolveTenantScope } from '../../lib/tenantScope.js'
@@ -229,15 +230,17 @@ export async function registerPoWorkflowRoutes(fastify: FastifyInstance, deps: {
       }
     })
   }
-  const readGrns = (where: Prisma.GoodsReceiptWhereInput) =>
-    prisma.goodsReceipt.findMany({ where: { ...where, grnNumber: { not: null } }, include: { lines: true }, orderBy: { receivedAt: 'desc' }, take: 200 })
+  const readGrns = (where: Prisma.GoodsReceiptWhereInput, take = 200) =>
+    prisma.goodsReceipt.findMany({ where: { ...where, grnNumber: { not: null } }, include: { lines: true }, orderBy: { receivedAt: 'desc' }, take })
 
-  fastify.get<{ Querystring: { status?: string; poId?: string; queue?: string } }>('/grns', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
+  fastify.get<{ Querystring: { status?: string; poId?: string; queue?: string; from?: string; to?: string } }>('/grns', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
     const su = req.staffUser!
     const q = z.object({
       status: z.enum(['finance_review', 'buyer_fix', 'ceo_review', 'approved', 'undone']).optional(),
       poId: z.string().uuid().optional(),
       queue: z.enum(['finance', 'ceo']).optional(),
+      from: z.string().optional(),
+      to: z.string().optional(),
     }).parse(req.query ?? {})
     if (q.queue) {
       // The caller's own approval queue (the inbox reads it): the step's roles only, in their member companies.
@@ -251,7 +254,9 @@ export async function registerPoWorkflowRoutes(fastify: FastifyInstance, deps: {
     }
     if (!(AP_READERS as readonly string[]).includes(su.role)) throw new AppError('FORBIDDEN', `Role '${su.role}' is not allowed for this resource`, 403)
     const ids = await scopeTenantIds(req, 'read')
-    const rows = await readGrns({ tenantId: { in: ids }, ...(q.status ? { grnStatus: q.status } : {}), ...(q.poId ? { poId: q.poId } : {}) })
+    // Received-date window (owner, 2026-12-10): up to 500 GRNs in it, else the newest 200.
+    const { dated, range: received } = pktDateWindow(q.from, q.to)
+    const rows = await readGrns({ tenantId: { in: ids }, ...(q.status ? { grnStatus: q.status } : {}), ...(q.poId ? { poId: q.poId } : {}), ...(dated ? { receivedAt: received } : {}) }, dated ? 500 : 200)
     return shapeGrns(rows, su.id, su.role, null)
   })
 

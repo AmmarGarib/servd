@@ -4394,3 +4394,8 @@ shipping.
   422 `INVALID_DATE`): with a window every PO raised in it, newest first, up to 500; with none the newest 50 as before.
   Same scope and status filter. Admin: "Raised from / to" above the PO list, with a line saying what is listed.
   Tests: `tests/poApprovalChain.test.ts`.
+- **GRN and bill lists have the same date filter (owner, 2026-12-10: "add the same date filter to GRNs and bills").**
+  ONE window helper `lib/dateWindow.ts pktDateWindow` (Karachi days, 422 `INVALID_DATE`) behind `GET
+  /procurement/purchase-orders` (raised date), `GET /procurement/grns` (received date) and `GET /procurement/bills`
+  (bill date): with dates up to 500 rows, with none the newest 50 / 200 / 200. Admin: ONE pair of boxes
+  `components/procurement/DateRange.tsx` (+ `DateRangeNote`) on all three lists. Tests: `tests/poApprovalChain.test.ts`.

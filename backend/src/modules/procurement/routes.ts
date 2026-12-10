@@ -12,6 +12,7 @@ import {
 import { requireAuth, MANAGERS, ADMIN_ONLY, ALL_STAFF, FINANCE_TEAM, PROCUREMENT_TEAM } from '../auth/middleware.js'
 import { resolveTenantScope, scopeTenantWhere } from '../../lib/tenantScope.js'
 import { NotFoundError, AppError, ForbiddenError } from '../../lib/errors.js'
+import { pktDateWindow } from '../../lib/dateWindow.js'
 import { assertHoMayPropose, viaHeadOfficeForSubmit } from '../../lib/headOffice.js'
 import {
   APPROVAL_RIGHTS, approvalInputOf, approvalQueueTenantIds, approvalSubject, assertCanApprove, auditApproval,
@@ -786,15 +787,7 @@ export async function procurementRoutes(fastify: FastifyInstance) {
     async (req) => {
       // Raised-date window (owner, 2026-12-10: "I need to be able to see all historical POs … the date filter is
       // better"): `from` / `to` are Karachi days (YYYY-MM-DD). With a window the list is up to 500, else the newest 50.
-      const dayRe = /^\d{4}-\d{2}-\d{2}$/
-      const { from, to } = req.query
-      if ((from && !dayRe.test(from)) || (to && !dayRe.test(to))) throw new AppError('INVALID_DATE', 'Pick dates as YYYY-MM-DD', 422)
-      if (from && to && from > to) throw new AppError('INVALID_DATE', 'The "from" date is after the "to" date', 422)
-      const raised = {
-        ...(from && { gte: new Date(`${from}T00:00:00.000+05:00`) }),
-        ...(to && { lte: new Date(`${to}T23:59:59.999+05:00`) }),
-      }
-      const dated = !!(from || to)
+      const { dated, range: raised } = pktDateWindow(req.query.from, req.query.to)
       const limit = Math.max(1, Math.min(parseInt(req.query.limit ?? (dated ? '500' : '50'), 10) || 50, dated ? 500 : 200))
       // Scope by supplier.tenantId — that's the single tenant anchor for
       // every procurement entity. PO returns include the supplier so the
@@ -1253,15 +1246,18 @@ export async function procurementRoutes(fastify: FastifyInstance) {
   // 'credit_note'); ?kind=credit_note lists them (with the original bill's
   // number), ?kind=all both. Every existing caller (petty cash's bill picker,
   // the payment allocator, the Accounting widgets) asks for bills.
-  fastify.get<{ Querystring: { supplierId?: string; status?: string; overdue?: string; kind?: string } }>(
+  fastify.get<{ Querystring: { supplierId?: string; status?: string; overdue?: string; kind?: string; from?: string; to?: string } }>(
     '/bills',
     { preHandler: requireAuth(...AP_READERS) },
     async (req) => {
       const tenantWhere = await supplierScopeWhere(req, 'read')
       const kind = z.enum(['bill', 'credit_note', 'all']).default('bill').parse(req.query.kind ?? undefined)
+      // Bill-date window (owner, 2026-12-10: "add the same date filter to GRNs and bills"): up to 500 in it, else the newest 200.
+      const { dated, range: billed } = pktDateWindow(req.query.from, req.query.to)
       const rows = await prisma.supplierBill.findMany({
         where: {
           supplier: tenantWhere,
+          ...(dated && { billDate: billed }),
           ...(kind !== 'all' && { kind }),
           ...(req.query.supplierId && { supplierId: req.query.supplierId }),
           // One status, or several comma-separated (the workflow's stages: 'approved,sent,partial' = buying).
@@ -1274,7 +1270,7 @@ export async function procurementRoutes(fastify: FastifyInstance) {
         },
         include: { supplier: { select: { name: true, tenantId: true } }, po: { select: { id: true, reference: true } } },
         orderBy: { billDate: 'desc' },
-        take: 200,
+        take: dated ? 500 : 200,
       })
       return kind === 'bill' ? rows : withOriginalBill(rows)
     },

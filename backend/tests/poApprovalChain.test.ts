@@ -1279,3 +1279,22 @@ describe('the PO list takes a raised-date window (owner, 2026-12-10)', () => {
     expect((await call('chefA', 'GET', '/procurement/purchase-orders?from=2025-05-02&to=2025-05-01')).statusCode).toBe(422)
   })
 })
+
+describe('GRN and bill lists take the same date window (owner, 2026-12-10)', () => {
+  it('a GRN by received date, a bill by bill date; bad dates refused', async () => {
+    const grn = await prisma.goodsReceipt.findFirst({ where: { tenantId: T.A, grnNumber: { not: null } }, select: { id: true } })
+    expect(grn).toBeTruthy()
+    await prisma.goodsReceipt.update({ where: { id: grn!.id }, data: { receivedAt: new Date('2025-02-10T07:00:00.000Z') } })
+    const has = async (url: string, id: string) => ((await call('finA', 'GET', url)).json() as Array<{ id: string }>).some((r) => r.id === id)
+    expect(await has('/procurement/grns?from=2025-02-01&to=2025-02-28', grn!.id)).toBe(true)
+    expect(await has('/procurement/grns?from=2025-03-01&to=2025-03-31', grn!.id)).toBe(false)
+    expect((await call('finA', 'GET', '/procurement/grns?from=nope')).statusCode).toBe(422)
+
+    const bill = await prisma.supplierBill.findFirst({ where: { supplier: { tenantId: T.A }, kind: 'bill' }, select: { id: true } })
+    expect(bill).toBeTruthy()
+    await prisma.supplierBill.update({ where: { id: bill!.id }, data: { billDate: new Date('2025-02-10T07:00:00.000Z') } })
+    expect(await has('/procurement/bills?from=2025-02-01&to=2025-02-28', bill!.id)).toBe(true)
+    expect(await has('/procurement/bills?from=2025-03-01', bill!.id)).toBe(false)
+    expect((await call('finA', 'GET', '/procurement/bills?from=2025-05-02&to=2025-05-01')).statusCode).toBe(422)
+  })
+})

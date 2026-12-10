@@ -15,6 +15,8 @@ import { useAuthStore } from '../../store/auth'
 import { useFormDraft } from '../../lib/formDraft'
 import { DraftNotice } from '@/components/ui/DraftNotice'
 import { Button, Field, Input, LinkButton } from '@/components/finance/ui'
+import { DateRange } from './DateRange'
+import { DateRangeNote } from './DateRange'
 import { Select } from '@/components/ui/Select'
 import { Modal } from '../ui/Modal'
 import { MoneyInput } from '../ui/MoneyInput'
@@ -486,9 +488,16 @@ const GRN_FILTERS: Array<{ id: string; label: string }> = [
 export function GrnsTab({ initialId }: { initialId?: string | null }) {
   const [status, setStatus] = useState('')
   const [openId, setOpenId] = useState<string | null>(initialId ?? null)
+  // Received-date window (owner, 2026-12-10): none = the newest 200; with dates, every GRN received in them (up to 500).
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const grnQs = new URLSearchParams()
+  if (status) grnQs.set('status', status)
+  if (from) grnQs.set('from', from)
+  if (to) grnQs.set('to', to)
   const { data: rows = [], isLoading, isError, error } = useQuery({
-    queryKey: ['procurement', 'grns', status],
-    queryFn: () => api.get<WfGrnRow[]>(`/procurement/grns${status ? `?status=${status}` : ''}`),
+    queryKey: ['procurement', 'grns', status, from, to],
+    queryFn: () => api.get<WfGrnRow[]>(`/procurement/grns?${grnQs}`),
   })
   return (
     <div className="p-4 sm:p-6 space-y-4">
@@ -500,6 +509,8 @@ export function GrnsTab({ initialId }: { initialId?: string | null }) {
           </button>
         ))}
       </div>
+      <DateRange label="Received" from={from} to={to} onChange={(f, t) => { setFrom(f); setTo(t) }} />
+      {!isLoading && !isError && <DateRangeNote dated={!!(from || to)} count={rows.length} noun="GRN" cap={500} newest={200} />}
       {isLoading ? <p className="text-s-muted text-sm">Loading…</p>
         : isError ? <p role="alert" className="text-sm text-s-red">{errOf(error)}</p>
           : rows.length === 0 ? <CompactEmptyState message="No GRNs" detail="A GRN is made when the requester confirms a purchase arrived." />
