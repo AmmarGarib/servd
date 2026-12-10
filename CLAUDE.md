@@ -4370,3 +4370,16 @@ shipping.
   `ic.transfer:` entry of the caller's company (same people: read = ledger readers, attach = `JOURNAL_POSTERS` with
   `accounting`; the other company's side is its own entry — 404 across companies). The Journals entry panel shows the
   files section on both. Every other system entry keeps its own document's files. Tests: `tests/recordFiles.test.ts`.
+- **Withholding tax typed by hand on supplier bills (owner, 2026-12-10: "Need to put withholding tax here also, tax is
+  calculated manually for now, do this for old supplier bills also").** NEW bill: `whtCents` on `POST
+  /procurement/bills` wins over the worked-out figure, whatever the company's withholding switch says (`service.ts
+  prepareBill`; `whtRateBps` null = typed; 422 `WHT_OVER_BILL` above the bill before sales tax, 422
+  `WHT_SECTION_REQUIRED` with section none); absent = the resolver as before (GRN-approved bills unchanged). BOOKED
+  bill: `PUT /procurement/bills/:id/withholding {whtCents, whtSection?, reason ≥10}` (`procurement/billWithholding.ts`,
+  contract in its header; the CEO or finance holding `accounting`; another company 404): ONE correcting entry
+  `supplier.bill_wht:<billId>:<n>` for the difference (more: Dr 2010 / Cr 2040; less: the reverse), dated the bill's
+  date, or today when that day's books are closed; the bill's figures and status follow, an unpaid pay-back voucher is
+  brought to what the bill owes. 422 `WHT_OVER_DUE` above what the supplier is still owed (+ what is withheld now),
+  409 `BILL_NOT_OPEN` (void / draft / credit note), 409 `VOUCHER_PAID`, 422 `NOTHING_TO_CHANGE`. A bill's void takes
+  the changes off too (`reverseWithholdingChangesTx`). Admin: "Withholding tax (PKR)" on the New Supplier Bill form;
+  "Withholding tax" on a bill's row (`components/procurement/BillWithholding.tsx`). Tests: `tests/billWithholding.test.ts`.

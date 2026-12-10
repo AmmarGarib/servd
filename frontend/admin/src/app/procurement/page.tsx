@@ -40,6 +40,7 @@ import { FIcon } from '../../components/finance/ui/icons'
 import { CompactEmptyState } from '@/components/ui/CompactEmptyState'
 import { useFormDraft, hasFormDraft } from '../../lib/formDraft'
 import { PaidAsExpense } from '../../components/procurement/PaidAsExpense'
+import { BillWithholding } from '../../components/procurement/BillWithholding'
 import { MovePoCompany } from '../../components/procurement/MovePoCompany'
 import { DraftNotice } from '@/components/ui/DraftNotice'
 import { bulkUnitOf, convertUnits, unitFamily, type UnitFamilyName } from '@/lib/units'
@@ -1368,6 +1369,7 @@ function BillsTab({ qc, prefill }: { qc: ReturnType<typeof useQueryClient>; pref
   const [creditBillId, setCreditBillId] = useState<string | null>(null)
   // "Paid already — booked as an expense" (owner, 2026-11-20): finance and the CEO only.
   const [paidBill, setPaidBill] = useState<Bill | null>(null)
+  const [whtBill, setWhtBill] = useState<Bill | null>(null)
   const myRole = useAuthStore((st) => st.user?.role)
   const canMarkPaid = canWriteAp && (myRole === 'admin' || myRole === 'finance')
   const [applyCn, setApplyCn] = useState<Bill | null>(null)
@@ -1512,6 +1514,9 @@ function BillsTab({ qc, prefill }: { qc: ReturnType<typeof useQueryClient>; pref
                         {canMarkPaid && (b.status === 'open' || b.status === 'partially_paid') && billDue(b) > 0 && (
                           <LinkButton type="button" onClick={() => setPaidBill(b)} className="whitespace-nowrap">Paid already</LinkButton>
                         )}
+                        {canMarkPaid && b.status !== 'void' && b.status !== 'draft' && (
+                          <LinkButton type="button" onClick={() => setWhtBill(b)} className="whitespace-nowrap">Withholding tax</LinkButton>
+                        )}
                         {b.status !== 'void' && (
                           <LinkButton tone="danger" type="button" onClick={() => { setVoidId(b.id); setVoidReason('') }}>Void</LinkButton>
                         )}
@@ -1609,6 +1614,7 @@ function BillsTab({ qc, prefill }: { qc: ReturnType<typeof useQueryClient>; pref
         </div>
       )}
 
+      {whtBill && <BillWithholding bill={{ id: whtBill.id, billNumber: whtBill.billNumber, supplierName: whtBill.supplier?.name ?? 'the supplier', subtotalCents: whtBill.subtotalCents, whtCents: whtBill.whtCents ?? 0, whtSection: whtBill.whtSection ?? null, dueCents: billDue(whtBill) }} onDone={refresh} onClose={() => setWhtBill(null)} />}
       {paidBill && <PaidAsExpense bill={{ id: paidBill.id, billNumber: paidBill.billNumber, supplierName: paidBill.supplier?.name ?? 'the supplier', dueCents: billDue(paidBill) }} onDone={refresh} onClose={() => setPaidBill(null)} />}
       {creditBillId && <CreditNoteForm billId={creditBillId} onDone={refresh} onClose={() => setCreditBillId(null)} />}
       {applyCn && <ApplyCreditModal cn={applyCn} onDone={refresh} onClose={() => setApplyCn(null)} />}
@@ -1977,7 +1983,7 @@ function CreateBillForm({ qc, onClose, prefill }: { qc: ReturnType<typeof useQue
   const [form, setForm] = useState(() => ({
     supplierId: pStr(prefill ?? null, 'supplierId') ?? '', poId: '',
     billNumber: pStr(prefill ?? null, 'billNumber', 'reference') ?? '',
-    billDate: '', dueDate: '', taxPkr: '', taxAuthority: '', whtSection: '',
+    billDate: '', dueDate: '', taxPkr: '', taxAuthority: '', whtSection: '', whtPkr: '',
     notes: pStr(prefill ?? null, 'notes') ?? '',
   }))
   const [files, setFiles] = useState<PickedFile[]>([])
@@ -2073,6 +2079,8 @@ function CreateBillForm({ qc, onClose, prefill }: { qc: ReturnType<typeof useQue
       // Left empty, the server uses the supplier's usual authority / section.
       ...(form.taxAuthority ? { taxAuthority: form.taxAuthority } : {}),
       ...(form.whtSection ? { whtSection: form.whtSection } : {}),
+      // Typed by hand (owner, 2026-12-10); left empty, the server works it out (0 while withholding is switched off).
+      ...(form.whtPkr ? { whtCents: toCents(form.whtPkr) } : {}),
       notes: form.notes || null,
       lines: lines.map((l) => l.kind === 'stock'
         ? {
@@ -2186,6 +2194,9 @@ function CreateBillForm({ qc, onClose, prefill }: { qc: ReturnType<typeof useQue
             <option value="">{`Supplier's usual (${whtLabel(supplierSection) || 's.153(1)(a) — goods'})`}</option>
             {WHT_SECTION_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
           </Select>
+        </Field>
+        <Field label="Withholding tax (PKR) — deducted from the supplier">
+          <MoneyInput value={centsOf(form.whtPkr ?? '')} onChange={(c) => setForm({ ...form, whtPkr: pkrOf(c) })} placeholder="0" className={fi} ariaLabel="Withholding tax" />
         </Field>
         <Field label="Notes">
           <Input enterKeyHint="next" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className={fi} />
@@ -2340,6 +2351,7 @@ function CreateBillForm({ qc, onClose, prefill }: { qc: ReturnType<typeof useQue
         <p className="text-sm text-s-text">
           Subtotal <span className="font-bold">{fmtPkrWhole(subtotalCents)}</span>
           {taxCents > 0 && <> · tax {fmtPkrWhole(taxCents)} · total <span className="font-bold">{fmtPkrWhole(subtotalCents + taxCents)}</span></>}
+          {centsOf(form.whtPkr ?? '') > 0 && <> · withheld {fmtPkrWhole(centsOf(form.whtPkr ?? ''))} · payable to the supplier <span className="font-bold">{fmtPkrWhole(subtotalCents + taxCents - centsOf(form.whtPkr ?? ''))}</span></>}
         </p>
         <div className="flex gap-2">
           <Button type="submit" disabled={mut.isPending}>

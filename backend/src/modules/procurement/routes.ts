@@ -242,6 +242,8 @@ const billCreateSchema = z.object({
   taxAuthority:  z.enum(TAX_AUTHORITY_KEYS).optional().nullable(),
   // The withholding section (lib/withholding.ts); default the supplier's usual one, else 153(1)(a).
   whtSection:    z.enum([...WHT_SECTIONS, 'none']).optional().nullable(),
+  // Typed by hand (owner, 2026-12-10); absent = worked out from the section and the supplier's status.
+  whtCents:      zMoneyCents('The withholding tax').optional().nullable(),
   notes:         z.string().optional().nullable(),
   attachmentUrl: z.string().optional().nullable(),
   lines:         z.array(billLineSchema).min(1),
@@ -1409,6 +1411,23 @@ export async function procurementRoutes(fastify: FastifyInstance) {
     const r = await markBillPaidAsExpense({ billId: req.params.id, amountCents: body.amountCents ?? null, accountCode: body.accountCode, conceptId: body.conceptId ?? null, reason: body.reason, userId: req.staffUser!.id })
     await auditMoney(req, 'supplier.bill.paid_as_expense', 'SupplierBill', req.params.id, found.supplier.tenantId, {
       billNumber: r.billNumber, amountCents: r.amountCents, accountCode: r.accountCode, supplierPaymentId: r.supplierPaymentId, correctionEntryId: r.correctionEntryId, reason: body.reason, actorRole: req.staffUser!.role,
+    })
+    return r
+  })
+
+  // Withholding tax typed by hand on a bill already booked (owner, 2026-12-10; ./billWithholding.ts): the CEO or finance.
+  fastify.put<{ Params: { id: string } }>('/bills/:id/withholding', apWrite, async (req) => {
+    mayCorrect(req)
+    const found = await guardBill(req, req.params.id)
+    const body = z.object({
+      whtCents: zMoneyCents('The withholding tax'),
+      whtSection: z.enum([...WHT_SECTIONS, 'none']).nullable().optional(),
+      reason: z.string().trim().min(10).max(400),
+    }).parse(req.body)
+    const { setBillWithholding } = await import('./billWithholding.js')
+    const r = await setBillWithholding({ billId: req.params.id, whtCents: body.whtCents, whtSection: body.whtSection, reason: body.reason, userId: req.staffUser!.id })
+    await auditMoney(req, 'supplier.bill.withholding_set', 'SupplierBill', req.params.id, found.supplier.tenantId, {
+      billNumber: r.billNumber, fromCents: r.fromCents, whtCents: r.whtCents, whtSection: r.whtSection, entryId: r.entryId, voucher: r.voucher, reason: body.reason, actorRole: req.staffUser!.role,
     })
     return r
   })

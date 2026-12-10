@@ -732,6 +732,8 @@ export interface CreateBillInput {
   taxAuthority?: AuthorityKey | null
   /** The withholding section — default the supplier's usual one, else 153(1)(a); 'none' withholds nothing. */
   whtSection?:   WhtSection | 'none' | null
+  /** The withholding typed by hand (owner, 2026-12-10: "tax is calculated manually for now") — wins over the worked-out figure. */
+  whtCents?:     number | null
   notes?:        string | null
   attachmentUrl?: string | null
   lines: CreateBillLineInput[]
@@ -843,10 +845,17 @@ export async function prepareBill(input: CreateBillInput) {
   if (!isAuthorityKey(authority)) throw new AppError('BAD_TAX_AUTHORITY', `Unknown sales tax authority "${authority}"`, 422)
   const sectionAsked = input.whtSection ?? supplier.defaultWhtSection ?? '153_1_a'
   const section = sectionAsked === 'none' ? null : whtSectionOrNull(sectionAsked)
-  const wht = await withholdingForBill(prisma, {
+  let wht: { whtCents: number; rateBps: number | null; section: WhtSection | null } = await withholdingForBill(prisma, {
     tenantId, supplier: { filerStatus: supplier.filerStatus, whtExemptUntil: supplier.whtExemptUntil },
     subtotalCents, section, at: billDate,
   })
+  // A typed amount (owner, 2026-12-10) replaces it, whatever the company's withholding switch says; no rate is
+  // stored (the memo works the % out from the amounts).
+  if (input.whtCents != null) {
+    if (input.whtCents > subtotalCents) throw new AppError('WHT_OVER_BILL', 'The withholding tax is more than the bill before sales tax', 422)
+    if (input.whtCents > 0 && !section) throw new AppError('WHT_SECTION_REQUIRED', 'Pick the withholding section this tax is deducted under', 422)
+    wht = { whtCents: input.whtCents, rateBps: null, section }
+  }
 
   return { input, supplier, tenantId, lines, subtotalCents, taxCents, totalCents, billDate, dueDate, authority, section, sectionAsked, wht, overrides }
 }
@@ -1059,6 +1068,8 @@ export async function voidBill(billId: string, userId: string, reason: string) {
       data:  { status: 'void', voidedAt: new Date(), voidReason: reason, notes: bill.notes ? `${bill.notes}\n[voided by ${userId}]` : `[voided by ${userId}]` },
     })
     await postSupplierBillVoid(billId, reason, { tx, postedBy: userId })
+    const { reverseWithholdingChangesTx } = await import('./billWithholding.js')
+    await reverseWithholdingChangesTx(tx, billId, userId)
     return updated
   }, { timeout: 30_000 })
 }
