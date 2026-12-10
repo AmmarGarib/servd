@@ -4335,3 +4335,21 @@ shipping.
   not_tracked). A CHECK only — never limits the till, never moves expo's counter, writes nothing; "Not a stock item",
   issued-on-receipt, non-food and packaging are left out. Admin: a line per dish on `ParStockPanel` (amber when expo's
   count is above it). Tests: `tests/parStock.test.ts`.
+- **"Issued on receipt" is RETIRED as an option (owner, 2026-12-10: "Lets remove this as an option. Im down to log
+  everything as stoxk. Ingredient, packaging, lpg. And when it runs low, well know").** Nobody can tick it any more:
+  `PATCH /inventory/:id {issueOnReceipt: true}` on a food / drink / packaging item and the bulk `POST
+  /inventory/issue-on-receipt {issueOnReceipt: true}` answer 422 `ISSUE_ON_RECEIPT_RETIRED`; switching it OFF still
+  works. Boot step `inventory/retireIssueOnReceipt.ts retireIssueOnReceipt` (idempotent, posts nothing) unticks every
+  item that is not `non_food`, one audit row per company `inventory.issue_on_receipt_retired` — so deliveries land in
+  stock and prep batches / sales draw them. What was expensed before stays expensed. The Inventory page has no tick,
+  no "Select items" bar and no "Issue stock on hand now"; finance has no edit form there. UNCHANGED: `non_food` items
+  (cleaning, stationery, gas) are still expensed at delivery by their category ("Expensed at delivery" badge) — LPG as
+  stock is an open owner / finance decision; a PO receipt line's "stock or expense" pick; `POST
+  /inventory/:id/issue-on-hand` still exists for a still-flagged item. Tests: `tests/itemCategoryReclass.test.ts`.
+- **"Return this PO" on the PO detail (owner, 2026-12-10: "Everyone needs button to return PO in case of mistakes").**
+  `components/procurement/ReturnPo.tsx` — ONE button, one step back, through the existing routes (never a second
+  path): waiting for the CEO → `/purchase-orders/:id/return` (CEO); bought, not received → `/reject-receipt` (raiser,
+  CEO); received, GRN not approved → `/grns/:id/undo`. That undo now also admits whoever RAISED or BOUGHT the PO
+  (members of the GRN's company), only while the GRN is `finance_review` | `buyer_fix` — 403 `GRN_UNDO_NOT_YOURS`
+  for anyone else, 409 `GRN_PAST_FINANCE` once finance has checked it (then finance or the CEO). Where the caller has
+  no right the panel says who does. An approved GRN: void the bill. Tests: `tests/poApprovalChain.test.ts`.

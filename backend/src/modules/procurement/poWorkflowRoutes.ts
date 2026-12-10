@@ -371,10 +371,23 @@ export async function registerPoWorkflowRoutes(fastify: FastifyInstance, deps: {
 
   // Undo a receipt (owner, 2026-11-23) — poWorkflow.ts undoGrn: finance holding `accounting`, or the CEO; a member of
   // the GRN's company (another company's GRN is 404); a reason ≥10; never an approved GRN.
-  fastify.post<{ Params: { id: string } }>('/grns/:id/undo', { preHandler: requireAuth('finance', 'admin') }, async (req) => {
+  // Also whoever RAISED the PO or BOUGHT it (owner, 2026-12-10: "Everyone needs button to return PO in case of
+  // mistakes") — their own receipt, only until finance has checked it (finance_review | buyer_fix); once it is with
+  // the CEO it is finance's or the CEO's.
+  fastify.post<{ Params: { id: string } }>('/grns/:id/undo', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
     const head = await guardGrn(req, req.params.id, 'write')
     if (!head.tenantId || !(req.staffUser!.memberTenantIds ?? []).includes(head.tenantId)) throw new NotFoundError('GoodsReceipt', req.params.id)
-    if (req.staffUser!.role === 'finance') await financeAccounting(req)
+    const su = req.staffUser!
+    if (su.role === 'finance') await financeAccounting(req)
+    else if (su.role !== 'admin') {
+      const po = head.poId ? await prisma.purchaseOrder.findUnique({ where: { id: head.poId }, select: { createdBy: true, buyerUserId: true } }) : null
+      if (!po || (po.createdBy !== su.id && po.buyerUserId !== su.id)) {
+        throw new AppError('GRN_UNDO_NOT_YOURS', 'Only whoever raised or bought this PO, finance or the CEO can undo its receipt', 403)
+      }
+      if (!['finance_review', 'buyer_fix'].includes(String(head.grnStatus))) {
+        throw new AppError('GRN_PAST_FINANCE', 'Finance has already checked this receipt — ask finance or the CEO to undo it', 409)
+      }
+    }
     const { reason } = z.object({ reason: z.string().max(500) }).parse(req.body ?? {})
     const r = await undoGrn(req.params.id, actorOf(req), reason)
     await audit({

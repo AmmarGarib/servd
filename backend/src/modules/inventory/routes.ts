@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { prisma } from '../../lib/prisma.js'
+import { ISSUE_ON_RECEIPT_RETIRED, ISSUE_ON_RECEIPT_RETIRED_MESSAGE } from './retireIssueOnReceipt.js'
 import type { Prisma, UserRole } from '@prisma/client'
 import { requireAuth, MANAGERS, PROCUREMENT_TEAM, FINANCIALS_VIEWERS } from '../auth/middleware.js'
 import { assertConceptOwned, resolveTenantScope } from '../../lib/tenantScope.js'
@@ -526,6 +527,8 @@ export async function inventoryRoutes(fastify: FastifyInstance) {
   // already holds stays until it is used or counted, exactly as with the single tick.
   fastify.post('/issue-on-receipt', { preHandler: requireAuth(...ITEM_PATCHERS) }, async (req) => {
     const body = z.object({ itemIds: z.array(z.string().uuid()).min(1).max(300), issueOnReceipt: z.boolean(), accountCode: z.string().trim().min(1).max(20).optional() }).parse(req.body)
+    // RETIRED as an option (owner, 2026-12-10): nothing is switched ON any more; switching off stays.
+    if (body.issueOnReceipt) throw new AppError(ISSUE_ON_RECEIPT_RETIRED, ISSUE_ON_RECEIPT_RETIRED_MESSAGE, 422)
     const role = req.staffUser!.role
     const finance = role === 'finance'
     if (!(ITEM_MASTER_EDITORS as string[]).includes(role) && !finance) throw new ForbiddenError('Only a manager, the buying team or finance sets an ingredient to be issued on receipt.')
@@ -709,6 +712,11 @@ export async function inventoryRoutes(fastify: FastifyInstance) {
         throw new AppError('NON_FOOD_ISSUED_ON_RECEIPT', `${item.name} is non-food — it is always expensed (issued) when received`, 422)
       }
       const iorChanges = issueOnReceipt !== undefined && issueOnReceipt !== item.issueOnReceipt
+      // RETIRED as an option (owner, 2026-12-10: "log everything as stock"): the tick is never switched ON by hand.
+      // A non-food item still carries it by its CATEGORY (set by the category change above, never here).
+      if (iorChanges && issueOnReceipt === true && !isNonFoodCategory(data.category !== undefined ? data.category : item.category)) {
+        throw new AppError(ISSUE_ON_RECEIPT_RETIRED, ISSUE_ON_RECEIPT_RETIRED_MESSAGE, 422)
+      }
       if (iorChanges) {
         // Whoever edits the item (managers + procurement, owner 2026-11-17: the buyer had no tick), with the inventory module.
         if (!(ITEM_MASTER_EDITORS as string[]).includes(role) && !financeIorOnly) throw new ForbiddenError('Only a manager, the buying team or finance sets an ingredient to be issued on receipt.')

@@ -1273,6 +1273,14 @@ async function build() {
         fastify.log.error({ err, tenantId: t.id }, 'FIFO cut-over failed')
       }
     }
+    // "Issued on receipt" is retired as an option (owner, 2026-12-10): switch the tick off wherever it still stands.
+    try {
+      const { retireIssueOnReceipt } = await import('./modules/inventory/retireIssueOnReceipt.js')
+      const r = await retireIssueOnReceipt()
+      if (r.items > 0) fastify.log.info(`[issue-on-receipt] retired: ${r.items} item(s) in ${r.companies} compan${r.companies === 1 ? 'y' : 'ies'} back to normal stock`)
+    } catch (err) {
+      fastify.log.error({ err }, 'retiring issue-on-receipt failed')
+    }
   } catch (err) {
     fastify.log.warn(`[fifo] cut-over skipped: ${(err as Error).message}`)
   }

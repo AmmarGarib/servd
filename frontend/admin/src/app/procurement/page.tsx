@@ -24,6 +24,7 @@ import { stockErrorText } from '../../lib/stockUi'
 import { Select } from '@/components/ui/Select'
 import { SupplierCombo } from '../../components/procurement/SupplierCombo'
 import { Modal } from '../../components/ui/Modal'
+import { ReturnPo } from '../../components/procurement/ReturnPo'
 import { FormField } from '../../components/ui/FormField'
 import { NumberField } from '../../components/ui/NumberField'
 import { MoneyInput } from '../../components/ui/MoneyInput'
@@ -917,6 +918,7 @@ function PoChainPanel({ po }: { po: PurchaseOrder }) {
         {grn ? ` · received ${fmt(grn.receivedAt)}` : ''}
         {po.expectedDate ? ` · expected ${fmt(po.expectedDate)}` : ''}
       </p>
+      <ReturnPo po={po} />
       {po.status === 'draft' && po.returnNote && (
         <p className="text-xs text-s-amber">Returned{n?.returnedBy ? ` by ${n.returnedBy}` : ''}: {po.returnNote}</p>
       )}

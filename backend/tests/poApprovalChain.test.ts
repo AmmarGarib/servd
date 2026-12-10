@@ -432,7 +432,7 @@ describe('undo a receipt before the GRN is approved', () => {
     expect(await netDebit(T.A, '2015')).toBe(before.s2015 - 1_600)
 
     // Who: finance or the CEO of the GRN's company, with a reason.
-    expect((await call('chefA', 'POST', `/procurement/grns/${g}/undo`, { reason: 'Raised in the wrong company' })).statusCode).toBe(403)
+    expect(code(await call('storeA', 'POST', `/procurement/grns/${g}/undo`, { reason: 'Raised in the wrong company' }))).toBe('GRN_UNDO_NOT_YOURS')
     expect((await call('finB', 'POST', `/procurement/grns/${g}/undo`, { reason: 'Raised in the wrong company' })).statusCode).toBe(404)
     expect(code(await call('finA', 'POST', `/procurement/grns/${g}/undo`, { reason: 'short' }))).toBe('NOTE_REQUIRED')
 
@@ -468,6 +468,40 @@ describe('undo a receipt before the GRN is approved', () => {
     const cancel = await call('finA', 'POST', `/procurement/purchase-orders/${po.id}/cancel`, { reason: 'Raised in the wrong company' })
     expect(cancel.statusCode, cancel.body).toBe(200)
     expect((await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).status).toBe('cancelled')
+  })
+
+  // Owner, 2026-12-10: "Everyone needs button to return PO in case of mistakes" — whoever raised or bought the PO
+  // undoes its receipt themselves, until finance has checked it.
+  it('the raiser and the buyer undo their own receipt before finance checks it; not after, never another company', async () => {
+    const mk = async (inv: string) => {
+      const r = await call('chefA', 'POST', '/procurement/purchase-orders', { supplierId: supA, payByCash: false, lines: [{ inventoryItemId: flour, quantityOrdered: 2, unitCostCents: 200 }] })
+      const po = r.json() as { id: string; lines: Array<{ id: string }> }
+      await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/submit`)
+      await call('ceoA', 'POST', `/procurement/purchase-orders/${po.id}/approve`)
+      await upload('buyerA', po.id)
+      await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: inv, invoiceDate: today() })
+      const ok = await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: [{ poLineId: po.lines[0]!.id, quantityReceived: 2 }] })
+      expect(ok.statusCode, ok.body).toBe(201)
+      return { po: po.id, g: ok.json().grn.id as string }
+    }
+    const reason = 'Wrong quantity typed at the receipt'
+    // The raiser.
+    const one = await mk(`${P}-RB1`)
+    const s2015 = await netDebit(T.A, '2015')
+    expect((await call('buyerB', 'POST', `/procurement/grns/${one.g}/undo`, { reason })).statusCode).toBe(404)
+    const u1 = await call('chefA', 'POST', `/procurement/grns/${one.g}/undo`, { reason })
+    expect(u1.statusCode, u1.body).toBe(200)
+    expect(u1.json()).toMatchObject({ grnStatus: 'undone', poStatus: 'approved' })
+    expect(await netDebit(T.A, '2015')).toBe(s2015 + 400)
+    // The buyer.
+    const two = await mk(`${P}-RB2`)
+    expect((await call('buyerA', 'POST', `/procurement/grns/${two.g}/undo`, { reason })).statusCode).toBe(200)
+    // After finance's check it is finance's or the CEO's.
+    const three = await mk(`${P}-RB3`)
+    expect((await call('finA', 'POST', `/procurement/grns/${three.g}/finance-pass`)).statusCode).toBe(200)
+    expect(code(await call('chefA', 'POST', `/procurement/grns/${three.g}/undo`, { reason }))).toBe('GRN_PAST_FINANCE')
+    expect(code(await call('buyerA', 'POST', `/procurement/grns/${three.g}/undo`, { reason }))).toBe('GRN_PAST_FINANCE')
+    expect((await call('ceoA', 'POST', `/procurement/grns/${three.g}/undo`, { reason })).statusCode).toBe(200)
   })
 
   it('an approved GRN is never undone (its bill exists); stock already used refuses', async () => {

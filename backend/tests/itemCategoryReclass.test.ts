@@ -6,7 +6,7 @@
 //     'inventory.item_reclass:<itemId>:<auditLogId>' Dr new class / Cr old.
 //   - unitCostCents is a typed estimate only while the item has no lots (422
 //     COST_FROM_DELIVERIES after that); costSource follows.
-//   - issue-on-receipt: managers, procurement and finance (that field alone), audited.
+//   - issue-on-receipt: RETIRED as an option (owner, 2026-12-10) — never switched on; an old tick is switched off.
 //   - GET: onHandValueCents for the financial viewers and stock keepers only;
 //     the line cook sees no cost; B gets 404 on A's item.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
@@ -172,45 +172,33 @@ describe('category and cost class', () => {
     expect((await call(u.mgrA!, 'GET', `/inventory/${held.id}`)).json().costSource).toBe('deliveries')
   })
 
-  it('issue-on-receipt: managers, the buying team and finance (that field alone), audited; B gets 404', async () => {
+  it('"Issued on receipt" is retired: nobody switches it ON; switching an old tick OFF still works; B gets 404', async () => {
     const oil = await item(A)
-    const res = await call(u.mgrA!, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: true })
-    expect(res.statusCode, res.body).toBe(200)
-    expect(res.json().issueOnReceipt).toBe(true)
-    const row = await prisma.auditLog.findFirstOrThrow({ where: { action: 'inventory.issue_on_receipt', entityId: oil.id } })
-    expect(row).toMatchObject({ tenantId: A.tenantId, userId: u.mgrA!.id })
-    // The buyer (owner, 2026-11-17: no tick for the buying team).
-    const buyer = await call(u.buyerA!, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: false })
-    expect(buyer.statusCode, buyer.body).toBe(200)
-    expect(buyer.json().issueOnReceipt).toBe(false)
-    // Finance (owner, 2026-11-17: "Show it to finance also for time being") — the tick alone.
-    const fin = await call(u.finA!, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: true })
-    expect(fin.statusCode, fin.body).toBe(200)
-    expect(fin.json().issueOnReceipt).toBe(true)
+    for (const who of [u.mgrA!, u.buyerA!, u.finA!]) {
+      const res = await call(who, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: true })
+      expect(res.statusCode, res.body).toBe(422)
+      expect(res.json().error.code).toBe('ISSUE_ON_RECEIPT_RETIRED')
+    }
+    expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: oil.id } })).issueOnReceipt).toBe(false)
+    // An item still ticked from before: the buyer or finance (that field alone) switches it off, audited.
+    await prisma.inventoryItem.update({ where: { id: oil.id }, data: { issueOnReceipt: true } })
     expect((await call(u.finA!, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: false, parLevel: 5 })).statusCode).toBe(403)
-    expect((await call(u.finA!, 'PATCH', `/inventory/${oil.id}`, { parLevel: 5 })).statusCode).toBe(403)
-    // The kitchen floor never; another company's item is 404.
     expect((await call(u.cookA!, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: false })).statusCode).toBe(403)
     expect((await call(u.mgrB!, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: false })).statusCode).toBe(404)
+    const off = await call(u.finA!, 'PATCH', `/inventory/${oil.id}`, { issueOnReceipt: false })
+    expect(off.statusCode, off.body).toBe(200)
+    expect(off.json().issueOnReceipt).toBe(false)
+    expect(await prisma.auditLog.count({ where: { action: 'inventory.issue_on_receipt', entityId: oil.id, tenantId: A.tenantId } })).toBe(1)
   })
 })
 
-describe('issue-on-receipt in bulk (owner, 2026-11-18)', () => {
-  it('sets many items at once by the single tick\'s rule; another company\'s item is never changed; audited per item', async () => {
-    const [a1, a2, a3] = [await item(A), await item(A), await item(A)]
-    const b1 = await item(B)
-    await prisma.inventoryItem.update({ where: { id: a3.id }, data: { issueOnReceipt: true } })
-    const res = await call(u.buyerA!, 'POST', '/inventory/issue-on-receipt', { itemIds: [a1.id, a2.id, a3.id, b1.id], issueOnReceipt: true })
-    expect(res.statusCode, res.body).toBe(200)
-    const out = res.json()
-    expect(out.changed.map((c: { id: string }) => c.id).sort()).toEqual([a1.id, a2.id].sort())
-    expect(out.unchanged).toBe(1)
-    expect(out.failed).toHaveLength(1)
-    expect(out.failed[0]).toMatchObject({ id: b1.id, name: null })   // B's item: not found, its name never leaks
-    expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: b1.id } })).issueOnReceipt).toBe(false)
-    expect(await prisma.auditLog.count({ where: { action: 'inventory.issue_on_receipt', entityId: { in: [a1.id, a2.id] }, tenantId: A.tenantId } })).toBe(2)
-    expect(await prisma.auditLog.count({ where: { action: 'inventory.issue_on_receipt', entityId: a3.id } })).toBe(0)
-    // Finance (accounting) may switch them back; the kitchen floor never; company B changes nothing of A's.
+describe('issue-on-receipt is retired as an option (owner, 2026-12-10)', () => {
+  it('the bulk route refuses to switch anything ON; switching OFF keeps the single tick\'s rule', async () => {
+    const [a1, a2] = [await item(A), await item(A)]
+    const on = await call(u.buyerA!, 'POST', '/inventory/issue-on-receipt', { itemIds: [a1.id, a2.id], issueOnReceipt: true })
+    expect(on.statusCode, on.body).toBe(422)
+    expect(on.json().error.code).toBe('ISSUE_ON_RECEIPT_RETIRED')
+    await prisma.inventoryItem.updateMany({ where: { id: { in: [a1.id, a2.id] } }, data: { issueOnReceipt: true } })
     const fin = await call(u.finA!, 'POST', '/inventory/issue-on-receipt', { itemIds: [a1.id], issueOnReceipt: false })
     expect(fin.statusCode, fin.body).toBe(200)
     expect(fin.json().changed).toHaveLength(1)
@@ -219,42 +207,25 @@ describe('issue-on-receipt in bulk (owner, 2026-11-18)', () => {
     expect(other.json().changed).toHaveLength(0)
     expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: a2.id } })).issueOnReceipt).toBe(true)
   })
-})
 
-describe('stock already on hand goes to cost when ticked (owner, 2026-11-18)', () => {
-  const issueLines = async (itemId: string) => {
-    const lots = await prisma.stockLot.findMany({ where: { inventoryItemId: itemId }, select: { id: true } })
-    const es = await prisma.journalEntry.findMany({
-      where: { reference: { in: lots.map((l) => `inventory.issue_on_receipt:${l.id}`) } },
-      include: { lines: { include: { account: { select: { code: true } } } } },
-    })
-    return es.flatMap((e) => e.lines.map((l) => [l.account.code, l.type, Number(l.amountCents)])).sort()
-  }
-  it('the single tick issues what is on hand (Dr 5010 / Cr 1210), once', async () => {
+  it('the boot step switches every old tick off, in every company, once; non-food keeps its rule; stock on hand stays', async () => {
+    const { retireIssueOnReceipt } = await import('../src/modules/inventory/retireIssueOnReceipt.js')
     const beef = await item(A, { qty: 8, cost: 1_700 })
-    const res = await call(u.mgrA!, 'PATCH', `/inventory/${beef.id}`, { issueOnReceipt: true })
-    expect(res.statusCode, res.body).toBe(200)
-    expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: beef.id } })).currentStock).toBe(0)
-    expect(await issueLines(beef.id)).toEqual([['1210', 'credit', 13_600], ['5010', 'debit', 13_600]])
-    expect(await prisma.auditLog.count({ where: { action: 'inventory.issue_on_hand', entityId: beef.id, tenantId: A.tenantId } })).toBe(1)
-    // Nothing left: the button issues nothing more.
-    const again = await call(u.mgrA!, 'POST', `/inventory/${beef.id}/issue-on-hand`)
-    expect(again.json()).toMatchObject({ lots: 0, valueCents: 0 })
-    expect(await issueLines(beef.id)).toHaveLength(2)
-  })
-  it('bulk tick issues every item\'s stock, ticked before or now; the button needs the tick; B gets 404', async () => {
-    const coke = await item(A, { qty: 30, cost: 75, category: 'beverage' })
-    const water = await item(A, { qty: 30, cost: 55, category: 'beverage' })
-    await prisma.inventoryItem.update({ where: { id: water.id }, data: { issueOnReceipt: true } })   // ticked before
-    const res = await call(u.finA!, 'POST', '/inventory/issue-on-receipt', { itemIds: [coke.id, water.id], issueOnReceipt: true })
-    expect(res.statusCode, res.body).toBe(200)
-    expect(res.json().issuedOnHand.map((x: { id: string }) => x.id).sort()).toEqual([coke.id, water.id].sort())
-    expect(await issueLines(coke.id)).toEqual([['1220', 'credit', 2_250], ['5020', 'debit', 2_250]])
-    expect(await issueLines(water.id)).toEqual([['1220', 'credit', 1_650], ['5020', 'debit', 1_650]])
-    const plain = await item(A, { qty: 2 })
-    expect((await call(u.mgrA!, 'POST', `/inventory/${plain.id}/issue-on-hand`)).json().error.code).toBe('NOT_ISSUED_ON_RECEIPT')
-    expect((await call(u.mgrB!, 'POST', `/inventory/${coke.id}/issue-on-hand`)).statusCode).toBe(404)
-    expect((await call(u.cookA!, 'POST', `/inventory/${coke.id}/issue-on-hand`)).statusCode).toBe(403)
+    const bun = await item(B)
+    const soap = await item(A)
+    await prisma.inventoryItem.updateMany({ where: { id: { in: [beef.id, bun.id] } }, data: { issueOnReceipt: true } })
+    await prisma.inventoryItem.update({ where: { id: soap.id }, data: { issueOnReceipt: true, category: 'non_food' } })
+    const entriesBefore = await prisma.journalEntry.count()
+    const r = await retireIssueOnReceipt()
+    expect(r.items).toBeGreaterThanOrEqual(2)
+    expect(await prisma.inventoryItem.findUniqueOrThrow({ where: { id: beef.id } })).toMatchObject({ issueOnReceipt: false, currentStock: 8 })
+    expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: bun.id } })).issueOnReceipt).toBe(false)
+    expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: soap.id } })).issueOnReceipt).toBe(true)
+    expect(await prisma.journalEntry.count()).toBe(entriesBefore)   // posts nothing
+    for (const t of [A.tenantId, B.tenantId]) {
+      expect(await prisma.auditLog.count({ where: { action: 'inventory.issue_on_receipt_retired', tenantId: t } })).toBeGreaterThanOrEqual(1)
+    }
+    expect(await retireIssueOnReceipt()).toEqual({ companies: 0, items: 0 })
   })
 })
 
@@ -295,20 +266,6 @@ describe('issue stock on hand into a picked cost-of-sales account (owner, 2026-1
     expect(es.flatMap((e) => e.lines.map((l) => [l.account.code, l.type, Number(l.amountCents)])).sort()).toEqual([['1210', 'credit', 5_000], ['5101', 'debit', 5_000]])
     const au = await prisma.auditLog.findFirstOrThrow({ where: { action: 'inventory.issue_on_hand', entityId: butter.id } })
     expect((au.after as { accountCode?: string }).accountCode).toBe('5101')
-  })
-  it('bulk tick takes the same pick; an account the item\'s company does not have fails that item only', async () => {
-    await prisma.account.upsert({ where: { tenantId_code: { tenantId: A.tenantId, code: '5105' } }, update: {}, create: { tenantId: A.tenantId, code: '5105', name: 'COGS 2', type: 'expense', plSection: 'cost_of_sales' } })
-    const tea = await item(A, { qty: 10, cost: 100, category: 'beverage' })
-    const res = await call(u.finA!, 'POST', '/inventory/issue-on-receipt', { itemIds: [tea.id], issueOnReceipt: true, accountCode: '5105' })
-    expect(res.statusCode, res.body).toBe(200)
-    expect(res.json().issuedOnHand).toHaveLength(1)
-    const lot = await prisma.stockLot.findFirstOrThrow({ where: { inventoryItemId: tea.id } })
-    const e = await prisma.journalEntry.findFirstOrThrow({ where: { reference: `inventory.issue_on_receipt:${lot.id}` }, include: { lines: { include: { account: { select: { code: true } } } } } })
-    expect(e.lines.map((l) => [l.account.code, l.type]).sort()).toEqual([['1220', 'credit'], ['5105', 'debit']])
-    const milk = await item(A, { qty: 3, cost: 100, category: 'beverage' })
-    const bad = await call(u.finA!, 'POST', '/inventory/issue-on-receipt', { itemIds: [milk.id], issueOnReceipt: true, accountCode: '6010' })
-    expect(bad.json().failed[0]).toMatchObject({ id: milk.id, code: 'NOT_A_COST_OF_SALES_ACCOUNT' })
-    expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: milk.id } }))).toMatchObject({ issueOnReceipt: false, currentStock: 3 })
   })
 })
 

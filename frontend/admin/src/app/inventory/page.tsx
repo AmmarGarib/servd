@@ -1,6 +1,5 @@
 'use client'
-import { useConfirm } from '@/components/ui/ConfirmDialog'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Link from 'next/link'
 import { api, ApiError } from '../../lib/api'
@@ -211,48 +210,8 @@ export default function InventoryPage() {
   // The CEO's "Remove ingredients not in a recipe" (moved here from the retired Sourcing sheet, 2026-10-29).
   const [cleaning, setCleaning] = useState(false)
   const managerRoles = useManagerRoles()
-  // Finance edits only the issue-on-receipt tick here (owner, 2026-11-17: "Show it to finance also for time being").
+  // Finance has nothing to edit on a stock item since "Issued on receipt" was retired (owner, 2026-12-10).
   const financeOnly = me?.role === 'finance'
-  // Issue on receipt for many items at once (owner, 2026-11-18): tick rows, then set or clear it for all of them.
-  const canIor = managerRoles.has(me?.role ?? '') || me?.role === 'procurement' || financeOnly
-  const [picking, setPicking] = useState(false)
-  const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [iorNote, setIorNote] = useState<string | null>(null)
-  // Bulk: the cost-of-sales account the stock on hand lands in (owner, 2026-11-20); '' = each item's usual account.
-  const [bulkAccount, setBulkAccount] = useState('')
-  const togglePicked = (ids: string[], on: boolean) => setPicked((prev) => {
-    const next = new Set(prev)
-    for (const id of ids) { if (on) next.add(id); else next.delete(id) }
-    return next
-  })
-  const bulkIor = useMutation({
-    mutationFn: (issueOnReceipt: boolean) => api.post<{ changed: Array<{ id: string }>; unchanged: number; failed: Array<{ name: string | null; message: string }>; issuedOnHand?: Array<{ id: string; valueCents: number }> }>(
-      '/inventory/issue-on-receipt', { itemIds: [...picked], issueOnReceipt, ...(issueOnReceipt && bulkAccount ? { accountCode: bulkAccount } : {}) }),
-    onSuccess: (r, issueOnReceipt) => {
-      void qc.invalidateQueries({ queryKey: ['inventory'] })
-      const parts = [`${r.changed.length} item${r.changed.length === 1 ? '' : 's'} ${issueOnReceipt ? 'set to issued on receipt' : 'back to normal stock'}`]
-      if (r.unchanged) parts.push(`${r.unchanged} already ${issueOnReceipt ? 'were' : 'normal'}`)
-      const issued = r.issuedOnHand ?? []
-      if (issued.length) parts.push(`stock on hand of ${issued.length} item${issued.length === 1 ? '' : 's'} sent to cost of sales (PKR ${Math.round(issued.reduce((t, x) => t + x.valueCents, 0) / 100).toLocaleString('en-PK')})`)
-      if (r.failed.length) parts.push(`${r.failed.length} not changed: ${r.failed.slice(0, 5).map((f) => f.name ? `${f.name} — ${f.message}` : f.message).join('; ')}${r.failed.length > 5 ? '…' : ''}`)
-      setIorNote(parts.join(' · '))
-      setPicked(new Set())
-      if (!r.failed.length) setPicking(false)
-    },
-    onError: (e: Error) => setIorNote(e.message),
-  })
-  // Issue what a ticked item already holds (owner, 2026-11-18): Dr cost of sales / Cr stock, at the price paid.
-  const confirmIssue = useConfirm()
-  // The cost-of-sales account picked in the dialog (owner, 2026-11-20); '' = the item's own class account.
-  const issueAccountRef = useRef('')
-  const issueOnHand = useMutation({
-    mutationFn: (it: { id: string; accountCode?: string }) => api.post<{ name: string; lots: number; qty: number; valueCents: number; accountCode: string | null }>(`/inventory/${it.id}/issue-on-hand`, it.accountCode ? { accountCode: it.accountCode } : {}),
-    onSuccess: (r) => {
-      void qc.invalidateQueries({ queryKey: ['inventory'] })
-      setIorNote(r.lots ? `${r.name}: ${r.qty} on hand sent to cost of sales${r.accountCode ? ` (account ${r.accountCode})` : ''} (PKR ${Math.round(r.valueCents / 100).toLocaleString('en-PK')})` : `${r.name}: nothing on hand to issue`)
-    },
-    onError: (e: Error) => setIorNote(e.message),
-  })
   const { data: perms } = usePermissions()
   const canOpen = (path: string) => !!perms && canOpenPath(path, perms.role, perms.modules ?? [])
   // The uploaded photo: its public URL (sent as photoUrl) and a local preview.
@@ -353,7 +312,6 @@ export default function InventoryPage() {
         if (cents !== item.unitCostCents) body['unitCostCents'] = cents
       }
       if (editForm.parLevel.trim() !== '' && Number(editForm.parLevel) !== item.parLevel) body['parLevel'] = Number(editForm.parLevel)
-      if (editForm.issueOnReceipt !== !!item.issueOnReceipt) body['issueOnReceipt'] = editForm.issueOnReceipt
       const pu = editForm.purchaseUnit.trim()
       if (pu !== (item.purchaseUnit ?? '')) body['purchaseUnit'] = pu || null
       const pf = Number(editForm.purchaseUnitFactor)
@@ -663,7 +621,7 @@ export default function InventoryPage() {
             </section>
           )}
 
-          {/* Edit item: category, opening cost, par, issue on receipt */}
+          {/* Edit item: category, opening cost, par */}
           {editItem && !kitchenView && (
             <form noValidate className="rounded-xl border border-primary bg-s-surface p-4 space-y-3"
               onSubmit={(e) => { e.preventDefault(); if (!editMutation.isPending) editMutation.mutate(editItem) }}>
@@ -730,17 +688,6 @@ export default function InventoryPage() {
                 </div>
               )}
               </>)}
-              {financeOnly && <p className="text-xs text-s-muted">Finance can set only whether this item is expensed on receipt.</p>}
-              {(managerRoles.has(me?.role ?? '') || me?.role === 'procurement' || financeOnly) && (
-                <label className="flex items-start gap-2 text-sm text-s-text cursor-pointer">
-                  <input type="checkbox" className="accent-accent mt-0.5" checked={editForm.issueOnReceipt}
-                    onChange={(e) => setEditForm({ ...editForm, issueOnReceipt: e.target.checked })} />
-                  <span>
-                    <span className="font-semibold">Issue on receipt</span>
-                    <span className="block text-xs text-s-muted">For oil, salt and other items no recipe measures: each delivery goes straight to cost of sales instead of sitting in stock. Ticking it also sends what is on hand now to cost of sales.</span>
-                  </span>
-                </label>
-              )}
               <div className="flex gap-2">
                 <button type="submit" disabled={editMutation.isPending}
                   className="rounded-xl bg-primary text-primary-on font-bold px-4 py-2 text-sm hover:opacity-90 disabled:opacity-50">
@@ -940,41 +887,6 @@ export default function InventoryPage() {
                   </div>
                 )}
 
-                {canIor && !kitchenView && (
-                  <div className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 ${picking ? 'sticky top-2 z-20 border-primary bg-s-surface shadow-lg' : 'border-s-border'}`}>
-                    {!picking ? (
-                      <>
-                        <button type="button" onClick={() => { setPicking(true); setIorNote(null) }}
-                          className="text-xs font-bold px-3 py-1.5 rounded-lg border border-s-border text-s-text hover:border-primary hover:text-primary-ink transition-colors">
-                          Select items
-                        </button>
-                        <span className="text-xs text-s-muted">Set several items to &ldquo;Issued on receipt&rdquo; in one go.</span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-sm font-black text-s-text">{picked.size} selected</span>
-                        <button type="button" disabled={picked.size === 0 || bulkIor.isPending} onClick={() => bulkIor.mutate(true)}
-                          className="s-btn-primary px-3 py-1.5 text-xs font-bold disabled:opacity-50">
-                          {bulkIor.isPending ? 'Saving…' : 'Set issued on receipt'}
-                        </button>
-                        <button type="button" disabled={picked.size === 0 || bulkIor.isPending} onClick={() => bulkIor.mutate(false)}
-                          className="text-xs font-bold px-3 py-1.5 rounded-lg border border-s-border text-s-text hover:border-primary disabled:opacity-50">
-                          Back to normal stock
-                        </button>
-                        <button type="button" onClick={() => togglePicked(shown.filter((i) => i.tenantId).map((i) => i.id), true)}
-                          className="text-xs font-semibold text-primary-ink hover:underline">Select all shown</button>
-                        <button type="button" onClick={() => { setPicking(false); setPicked(new Set()); setBulkAccount('') }}
-                          className="text-xs font-semibold text-s-muted hover:underline ml-auto">Done</button>
-                        <BulkIssueAccountPick
-                          items={items.filter((i) => picked.has(i.id)).map((i) => ({ id: i.id, tenantId: i.tenantId ?? null }))}
-                          value={bulkAccount} onChange={setBulkAccount} />
-                        <p className="basis-full text-[11px] text-s-muted">Issued on receipt: each delivery goes straight to cost of sales instead of sitting in stock. Setting it also sends the stock each item already holds to cost of sales, at the price paid.</p>
-                      </>
-                    )}
-                    {iorNote && <p role="status" className="basis-full text-xs font-semibold text-s-text">{iorNote}</p>}
-                  </div>
-                )}
-
                 <div className="flex flex-wrap items-center gap-2">
                   <div role="group" aria-label="Which stock to show" className="inline-flex rounded-lg border border-s-border overflow-hidden">
                     {([['all', `All (${tracked.length})`], ['prep', `Prepared (${prepCount})`], ['raw', `Raw (${tracked.length - prepCount})`]] as const).map(([v, label]) => (
@@ -1011,15 +923,6 @@ export default function InventoryPage() {
                   <div key={cat}>
                     <p className="text-xs font-bold text-s-muted uppercase tracking-widest mb-2 flex flex-wrap items-center gap-3">
                       <span>{cat}</span>
-                      {picking && (() => {
-                        const ids = catItems.filter((i) => i.tenantId).map((i) => i.id)
-                        const all = ids.length > 0 && ids.every((id) => picked.has(id))
-                        return ids.length > 0 && (
-                          <button type="button" onClick={() => togglePicked(ids, !all)} className="normal-case tracking-normal text-xs font-semibold text-primary-ink hover:underline">
-                            {all ? 'Clear these' : `Select all ${ids.length}`}
-                          </button>
-                        )
-                      })()}
                     </p>
                     <div className="rounded-xl border border-s-border overflow-hidden">
                       {catItems.map((item, idx) => {
@@ -1033,10 +936,6 @@ export default function InventoryPage() {
                             className={`border-b border-s-border/50 last:border-0 transition-colors ${isLow ? 'bg-red-100/5' : ''}`}>
                             <div className="flex items-center justify-between gap-2 px-4 py-3 flex-wrap">
                               <div className="flex items-center gap-3 min-w-0 flex-wrap">
-                                {picking && item.tenantId && (
-                                  <input type="checkbox" className="accent-accent h-4 w-4 shrink-0" aria-label={`Select ${item.name}`}
-                                    checked={picked.has(item.id)} onChange={(e) => togglePicked([item.id], e.target.checked)} />
-                                )}
                                 <span className={`text-sm font-semibold ${isLow ? 'text-s-red' : 'text-s-text'}`}>
                                   {item.name}
                                 </span>
@@ -1046,27 +945,7 @@ export default function InventoryPage() {
                                     show "⚠ No company". */}
                                 <TenantChip tenant={item.tenant} tenantId={item.tenantId} tenants={tenants} />
                                 {item.notStocked && <span className="s-badge-muted" title="Set on the Ingredients sheet — never taken from stock, counted or received">Not a stock item</span>}
-                                {item.issueOnReceipt && <span className="s-badge-muted" title="Each delivery goes straight to cost of sales">Issued on receipt</span>}
-                                {item.issueOnReceipt && canIor && item.tenantId && item.currentStock > 0 && (
-                                  <button type="button" disabled={issueOnHand.isPending}
-                                    onClick={async () => {
-                                      issueAccountRef.current = ''
-                                      const ok = await confirmIssue({
-                                        title: `Issue ${item.name} on hand?`,
-                                        body: (
-                                          <div className="space-y-3">
-                                            <p>Sends the {item.currentStock} {item.unit} on hand to cost of sales now (Dr cost of sales / Cr stock, at the price paid). This cannot be undone except by a count.</p>
-                                            <IssueAccountPick itemId={item.id} onPick={(c) => { issueAccountRef.current = c }} />
-                                          </div>
-                                        ),
-                                        confirmLabel: 'Issue now',
-                                      })
-                                      if (ok) issueOnHand.mutate({ id: item.id, accountCode: issueAccountRef.current || undefined })
-                                    }}
-                                    className="text-xs px-2 py-0.5 rounded-lg border border-s-border text-primary-ink hover:border-primary transition-colors">
-                                    Issue stock on hand now
-                                  </button>
-                                )}
+                                {item.issueOnReceipt && <span className="s-badge-muted" title="Non-food: each delivery goes straight to expenses, not stock">Expensed at delivery</span>}
                                 {item.kind === 'prep' && <span className="s-badge-purple" title="Made in house by prep batches">Prep</span>}
                                 {(item.bySite ?? []).filter((b) => b.qty !== 0).length > 1 && (
                                   <span className="text-xs text-s-muted">
@@ -1103,7 +982,7 @@ export default function InventoryPage() {
                                     history
                                   </button>
                                 )}
-                                {!kitchenView && item.tenantId && (
+                                {!kitchenView && !financeOnly && item.tenantId && (
                                   <button onClick={() => openEdit(item)}
                                     className="text-xs px-2 py-1 rounded-lg border border-s-border text-s-muted hover:border-primary hover:text-primary-ink transition-colors">
                                     edit
@@ -1321,53 +1200,3 @@ const centsOf = (pkr: string): number => Math.round((numOf(pkr) ?? 0) * 100)
 const pkrOf = (cents: number): string => (cents > 0 ? String(cents / 100) : '')
 
 const fi = 'w-full rounded-lg bg-s-bg border border-s-border px-3 py-2 text-s-text text-sm focus:border-primary focus:outline-none transition-colors'
-
-/** Where "Issue stock on hand now" lands (owner, 2026-11-20): the company's cost-of-sales accounts, the item's own
- *  class account first. While the list loads, or if it cannot be read, the issue uses that default. */
-function IssueAccountPick({ itemId, onPick }: { itemId: string; onPick: (code: string) => void }) {
-  const { data, isLoading, isError } = useQuery<{ accounts: Array<{ code: string; name: string; isDefault: boolean }>; defaultCode: string | null }>({
-    queryKey: ['inventory-issue-accounts', itemId],
-    queryFn: () => api.get(`/inventory/${itemId}/issue-accounts`),
-  })
-  const [code, setCode] = useState('')
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block font-medium text-white">Cost of sales account it lands in</span>
-      <select className="s-input w-full" value={code} disabled={isLoading || isError}
-        onChange={(e) => { setCode(e.target.value); onPick(e.target.value) }}>
-        {!data && <option value="">{isLoading ? 'Loading accounts…' : 'The item\u2019s usual cost of sales account'}</option>}
-        {data?.accounts.map((a) => (
-          <option key={a.code} value={a.isDefault ? '' : a.code}>{a.code} {a.name}{a.isDefault ? ' (usual)' : ''}</option>
-        ))}
-      </select>
-    </label>
-  )
-}
-
-/** The bulk bar's account pick (owner, 2026-11-20: "Add the picker to the bulk screen too"). The list is the ONE
- *  company's the ticked items belong to; items of several companies have no common list, so each keeps its usual
- *  account. '' = each item's usual account (food 5010, drinks 5020, packaging 5030). */
-function BulkIssueAccountPick({ items, value, onChange }: { items: Array<{ id: string; tenantId: string | null }>; value: string; onChange: (code: string) => void }) {
-  const companies = [...new Set(items.map((i) => i.tenantId).filter(Boolean))]
-  const one = companies.length === 1
-  const sample = one ? items.find((i) => i.tenantId)?.id : undefined
-  const company = one ? companies[0] : null
-  const { data, isLoading } = useQuery<{ accounts: Array<{ code: string; name: string }> }>({
-    queryKey: ['inventory-issue-accounts-company', company],
-    queryFn: () => api.get(`/inventory/${sample}/issue-accounts`),
-    enabled: !!sample,
-  })
-  // A pick belongs to one company's chart: drop it when the ticked items change company (or none is ticked).
-  useEffect(() => { if (!one && value) onChange('') }, [one, value, onChange])
-  useEffect(() => { if (data && value && !data.accounts.some((a) => a.code === value)) onChange('') }, [data, value, onChange])
-  return (
-    <label className="basis-full min-w-0 flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2 text-xs text-s-text">
-      <span className="font-semibold">Stock on hand lands in</span>
-      <select className="s-input w-full min-w-0 sm:w-auto sm:max-w-md py-1.5 text-xs" value={value} disabled={!one || isLoading} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Each item&rsquo;s usual cost of sales account</option>
-        {one && data?.accounts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}
-      </select>
-      {companies.length > 1 && <span className="text-s-muted">Items of several companies are ticked — each goes to its usual account.</span>}
-    </label>
-  )
-}
