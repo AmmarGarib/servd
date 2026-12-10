@@ -31,7 +31,7 @@ import { sendText as sendWhatsApp } from '../../lib/whatsapp.js'
 import { testCompanyBlocks, externalScope } from '../../lib/outboundScope.js'
 import { postedOpeningBalances } from './openingBalance.js'
 import { assertItemsOfCompany } from './scope.js'
-import { CASH_PURCHASE_SUPPLIER_KIND, ensureCashPurchaseSupplier } from './receiving.js'
+import { CASH_PURCHASE_SUPPLIER_KIND, ensureCashPurchaseSupplier, receiptExpenseAccountOk } from './receiving.js'
 import type { Prisma } from '@prisma/client'
 import { type DbMoney, assertInt4Fits, assertMoneyFits, toCents, fmtPkrCents } from '../../lib/money.js'
 import { assertBrandOfCompany, ensureFifoReady } from '../../lib/stockLedger.js'
@@ -822,7 +822,12 @@ export async function prepareBill(input: CreateBillInput) {
       { role: input.actorRole ?? '' },
     )
     if (eq.overridden) overrides.push({ line: i + 1, description: l.description, reason: (l.notEquipmentReason ?? '').trim() })
-    await assertExpenseCode(tenantId, code)
+    // Every expense account of the company (owner, 2026-12-10: "It's not showing all expense accounts"): an
+    // operating-expense OR cost-of-sales account — the receipt's own rule (receiving.ts receiptExpenseAccountOk).
+    const acct = await prisma.account.findFirst({ where: { tenantId, code }, select: { code: true, type: true, isActive: true, controlledBy: true, plSection: true } })
+    if (!acct) await assertExpenseCode(tenantId, code)
+    else if (!acct.isActive) throw new AppError('ACCOUNT_NOT_FOUND', `This company's chart has no active expense account ${code}`, 422)
+    else if (!receiptExpenseAccountOk(acct)) throw new AppError('NOT_AN_EXPENSE_CODE', `${code} is not an expense or cost-of-sales account a bill line may be booked to`, 422)
   }
   assertNonStockFits(nonStockCents, 'This bill\'s lines that are not stock items')
   const subtotalCents = lines.reduce((s, l) => s + billLineCents(l), 0)

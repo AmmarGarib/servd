@@ -369,3 +369,23 @@ describe('AP aging as at a past date ties to 2010 (item 17); legacy company-less
     expect(ceo.unassigned.bySupplier.map((s) => s.supplierId)).toContain(orphan)
   })
 })
+
+describe('a bill expense line takes any expense account of the company (owner, 2026-12-10)', () => {
+  it('cost of sales is accepted; stock, waste and another company\'s account are refused', async () => {
+    const mk = (tenantId: string, code: string, name: string, plSection: string) =>
+      prisma.account.create({ data: { tenantId, code, name, type: 'expense', plSection, isActive: true } })
+    await mk(A, '5777', `Event food cost ${RUN}`, 'cost_of_sales')
+    await mk(B, '5778', `B only ${RUN}`, 'cost_of_sales')
+    const bill = (code: string, n: string) => ({ supplierId: supA, billNumber: `EXP-${n}-${RUN}`, billDate: day(0),
+      lines: [{ description: 'Event food bought ready', quantity: 1, unitCostCents: 50_000, expenseAccountCode: code }] })
+    const who = 'finA'
+    const ok = await call(who, 'POST', '/api/v1/procurement/bills', bill('5777', 'ok'))
+    expect(ok.statusCode, ok.body).toBe(201)
+    const line = await prisma.journalLine.findFirst({ where: { account: { tenantId: A, code: '5777' }, type: 'debit' } })
+    expect(Number(line?.amountCents)).toBe(50_000)
+    for (const [code, n] of [['1210', 'stock'], ['5040', 'waste'], ['5778', 'foreign']] as const) {
+      const r = await call(who, 'POST', '/api/v1/procurement/bills', bill(code, n))
+      expect(r.statusCode, `${code} ${r.body}`).toBe(422)
+    }
+  })
+})

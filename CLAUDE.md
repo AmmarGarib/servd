@@ -4383,3 +4383,9 @@ shipping.
   409 `BILL_NOT_OPEN` (void / draft / credit note), 409 `VOUCHER_PAID`, 422 `NOTHING_TO_CHANGE`. A bill's void takes
   the changes off too (`reverseWithholdingChangesTx`). Admin: "Withholding tax (PKR)" on the New Supplier Bill form;
   "Withholding tax" on a bill's row (`components/procurement/BillWithholding.tsx`). Tests: `tests/billWithholding.test.ts`.
+- **A supplier bill's expense line takes any expense account (owner, 2026-12-10: "It's not showing all expense accounts,
+  fix it").** `procurement/service.ts prepareBill` checks a non-stock line with the receipt's own rule
+  (`receiving.ts receiptExpenseAccountOk`): a live, uncontrolled operating-expense OR cost-of-sales account of the
+  bill's company — never 5040 / 5050, 6200–6249 / 6990–6999 (422 `NOT_AN_EXPENSE_CODE` / `ACCOUNT_NOT_FOUND`). The New
+  Supplier Bill dropdown lists the same set (`frontend/admin/src/lib/accountSection.ts isBillExpenseAccount`). Cash
+  vouchers, petty cash and OpEx keep operating-expense only. Tests: `tests/apFinanceFinal.test.ts`.
