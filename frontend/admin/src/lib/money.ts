@@ -20,6 +20,14 @@ export function fmtPkrWhole(cents: number | null | undefined): string {
   return `${sign}PKR ${rupees.toLocaleString('en-PK')}`
 }
 
+/** A RATE (price per unit): whole rupees when there are no paisa, else 2 decimals — "PKR 6", "PKR 5.50". A rate
+ *  rounded to whole rupees misreads small items (a sauce cup at 5.5 showed as 6; owner, 2026-12-10). */
+export function fmtPkrRate(cents: number | null | undefined): string {
+  if (cents == null || Number.isNaN(cents)) return '—'
+  const whole = Math.round(cents) % 100 === 0
+  return `PKR ${(cents / 100).toLocaleString('en-PK', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 })}`
+}
+
 export function fmtPkrShort(cents: number | null | undefined): string {
   if (cents == null || Number.isNaN(cents)) return '—'
   const n = cents / 100

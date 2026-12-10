@@ -14,7 +14,7 @@ import { api, ApiError } from '../../lib/api'
 import { useViewAllTenants } from '../../components/ui/TenantSwitcher'
 import { ApAging } from '../../components/finance/ApAging'
 import { BankAccountSelect } from '../../components/finance/BankAccountSelect'
-import { fmtPkrWhole, todayPktIso } from '../../lib/money'
+import { fmtPkrRate, fmtPkrWhole, todayPktIso } from '../../lib/money'
 import { useAuthStore } from '../../store/auth'
 import { readLensTenant } from '../../lib/api'
 import { useManagerRoles } from '../../lib/roles'
@@ -691,7 +691,7 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
                     </td>
                     <td className="py-1.5 text-right text-s-text">{poLineShown(l).qty} {poLineShown(l).unit}</td>
                     <td className="py-1.5 text-right text-s-muted">{l.quantityReceived} {l.inventoryItem?.unit}</td>
-                    <td className="py-1.5 text-right text-s-muted">{fmtPkrWhole(poLineShown(l).rate)} / {poLineShown(l).unit}</td>
+                    <td className="py-1.5 text-right text-s-muted">{fmtPkrRate(poLineShown(l).rate)} / {poLineShown(l).unit}</td>
                     <td className="py-1.5 text-right text-s-text font-semibold">{fmtPkrWhole(poLineValue(l))}</td>
                   </tr>
                 ))}
@@ -1743,7 +1743,7 @@ function CreditNoteForm({ billId, onDone, onClose }: { billId: string; onDone: (
                       <span className="flex-1 min-w-0">
                         <span className="block text-sm text-s-text font-medium">{l.description}{l.stockItemId ? '' : ' (not a stock item)'}</span>
                         <span className="block text-xs text-s-muted">
-                          Billed {l.quantity} × {fmtPkrWhole(l.unitCostCents)} = {fmtPkrWhole(l.lineTotalCents)}
+                          Billed {l.quantity} × {fmtPkrRate(l.unitCostCents)} = {fmtPkrWhole(l.lineTotalCents)}
                           {l.creditedCents > 0 && <> · {fmtPkrWhole(l.creditedCents)} already credited</>}
                           {l.stockItemId && l.returnedQty > 0 && <> · {l.returnedQty} already sent back</>}
                         </span>
