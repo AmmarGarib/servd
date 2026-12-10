@@ -79,6 +79,7 @@ export const CHART_OF_ACCOUNTS: AccountTemplate[] = [
   { code: '1330', name: 'Income Tax (WHT) Receivable',        type: 'asset',     description: 'Income tax withheld at source by clients/platforms' },
   { code: '1335', name: 'Sales Tax Withheld by Customers',    type: 'asset',     description: "SRB/FBR sales tax a client withheld as withholding agent, netted in that authority's return (H13)" },
   { code: '1340', name: 'Advances to Suppliers',              type: 'asset',     description: 'Payments made before goods received' },
+  { code: '1345', name: 'Equipment Received — to Capitalise', type: 'asset',     description: 'Equipment received on a purchase order, waiting to go on the fixed-asset register (procurement/poAssets.ts)' },
   { code: '1350', name: 'Staff Loans & Advances',             type: 'asset',     description: 'HR loans paid to employees, recovered through payroll' },
   { code: '1351', name: 'Rider Cash Receivable (COD)',        type: 'asset',     description: 'Delivered cash-on-delivery money an own-fleet rider has not handed in (H5); cleared when the rider pays it in at the till' },
   { code: '1355', name: 'Cash Advances to Settle',            type: 'asset',     description: 'Cash requests paid out, awaiting receipts or change (H3)' },
@@ -252,7 +253,7 @@ export const CHART_OF_ACCOUNTS: AccountTemplate[] = [
 export const REQUIRED_ACCOUNT_CODES = [
   // Money, receivables, stock, prepaid / advances, deposits
   '1010', '1011', '1015', '1020', '1030', '1110', '1115',
-  '1210', '1220', '1230', '1290', '1310', '1320', '1340', '1355', '1357', '1360',
+  '1210', '1220', '1230', '1290', '1310', '1320', '1340', '1345', '1355', '1357', '1360',
   // Fixed assets: class cost codes + accumulated depreciation per class
   '1500', '1505', '1510', '1515', '1520', '1525', '1530', '1540', '1550', '1560',
   '1591', '1592', '1593', '1594', '1595', '1596', '1597', '1598', '1599',

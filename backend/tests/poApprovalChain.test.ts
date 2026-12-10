@@ -1298,3 +1298,59 @@ describe('GRN and bill lists take the same date window (owner, 2026-12-10)', () 
     expect((await call('finA', 'GET', '/procurement/bills?from=2025-05-02&to=2025-05-01')).statusCode).toBe(422)
   })
 })
+
+describe('fixed assets through a PO (owner, 2026-12-10)', () => {
+  it('a received line marked EQUIPMENT is held on 1345 and goes on the register at the CEO\'s GRN approval', async () => {
+    const { ensureChartOfAccounts } = await import('../src/lib/chartOfAccounts.js')
+    await ensureChartOfAccounts(T.A); await ensureChartOfAccounts(T.B)
+    const { ensureAssetClasses } = await import('../src/modules/fixedAssets/classes.js')
+    await ensureAssetClasses(T.A); await ensureAssetClasses(T.B)
+    const r = await call('chefA', 'POST', '/procurement/purchase-orders', {
+      supplierId: supA, payByCash: false,
+      lines: [{ inventoryItemId: flour, quantityOrdered: 4, unitCostCents: 250 }, { inventoryItemId: soap, quantityOrdered: 1, unitCostCents: 90_000 }],
+    })
+    expect(r.statusCode, r.body).toBe(201)
+    const po = r.json() as { id: string; lines: Array<{ id: string; inventoryItemId: string }> }
+    await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/submit`)
+    expect((await call('ceoA', 'POST', `/procurement/purchase-orders/${po.id}/approve`)).statusCode).toBe(200)
+    await upload('buyerA', po.id)
+    expect((await call('buyerA', 'POST', `/procurement/purchase-orders/${po.id}/complete`, { invoiceNumber: `${P}-AST1`, invoiceDate: today() })).statusCode).toBe(200)
+    const fl = po.lines.find((l) => l.inventoryItemId === flour)!.id
+    const ov = po.lines.find((l) => l.inventoryItemId === soap)!.id
+    const classes = (await call('chefA', 'GET', `/procurement/purchase-orders/${po.id}/asset-classes`)).json() as Array<{ id: string; key: string }>
+    expect(classes.length).toBeGreaterThan(0)
+    expect(classes.some((c) => c.key === 'smallwares')).toBe(false)   // pooled classes are not offered
+    const cls = classes.find((c) => c.key === 'kitchen_equipment') ?? classes[0]!
+    // Another company's class, or 1345 typed with no class: refused.
+    const foreign = await prisma.fixedAssetClass.findFirst({ where: { tenantId: T.B, pooled: false } })
+    if (foreign) {
+      expect(code(await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: [{ poLineId: fl, quantityReceived: 4 }, { poLineId: ov, quantityReceived: 1, assetClassId: foreign.id }] }))).toBe('ASSET_CLASS_NOT_IN_COMPANY')
+    }
+    expect(code(await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: [{ poLineId: fl, quantityReceived: 4 }, { poLineId: ov, quantityReceived: 1, expenseAccountCode: '1345' }] }))).toBe('ASSET_CLASS_REQUIRED')
+    const ok = await call('chefA', 'POST', `/procurement/purchase-orders/${po.id}/confirm-receipt`, { locationId: locA, lines: [{ poLineId: fl, quantityReceived: 4 }, { poLineId: ov, quantityReceived: 1, assetClassId: cls.id }] })
+    expect(ok.statusCode, ok.body).toBe(201)
+    const g = ok.json().grn.id as string
+    expect(await entryLines(`procurement.receipt:${g}`)).toEqual([['1210', 'debit', 1_000], ['1345', 'debit', 90_000], ['2015', 'credit', 91_000]])
+    const line = (await prisma.goodsReceiptLine.findFirstOrThrow({ where: { receiptId: g, poLineId: ov } }))
+    expect(line.assetClassId).toBe(cls.id)
+    // Finance cannot move a line ONTO the holding account by hand.
+    const flLine = await prisma.goodsReceiptLine.findFirstOrThrow({ where: { receiptId: g, poLineId: fl } })
+    expect(code(await call('finA', 'PUT', `/procurement/grns/${g}/lines/${flLine.id}/expense`, { accountCode: '1345' }))).toBe('EXPENSE_ACCOUNT_NOT_ALLOWED')
+    expect((await call('finA', 'POST', `/procurement/grns/${g}/finance-pass`, {})).statusCode).toBe(200)
+    const before = await prisma.fixedAsset.count({ where: { tenantId: T.A } })
+    const ap = await call('ceoA', 'POST', `/procurement/grns/${g}/approve`, {})
+    expect(ap.statusCode, ap.body).toBe(200)
+    const assets = ap.json().assets as Array<{ ok: boolean; applied?: boolean; error?: string }>
+    expect(assets, JSON.stringify(assets)).toHaveLength(1)
+    expect(assets[0]!.ok, assets[0]!.error).toBe(true)
+    expect(assets[0]!.applied).toBe(true)
+    expect(await prisma.fixedAsset.count({ where: { tenantId: T.A } })).toBe(before + 1)
+    const asset = await prisma.fixedAsset.findFirstOrThrow({ where: { tenantId: T.A }, orderBy: { createdAt: 'desc' } })
+    expect(Number(asset.costCents)).toBe(90_000)
+    // 1345 is cleared: Dr class cost / Cr 1345.
+    expect(await netDebit(T.A, '1345')).toBe(0)
+    expect((await prisma.goodsReceiptLine.findUniqueOrThrow({ where: { id: line.id } })).assetRequestId).toBeTruthy()
+    // Company B sees none of it.
+    expect((await call('ceoB', 'GET', `/procurement/purchase-orders/${po.id}/asset-classes`)).statusCode).toBe(404)
+  })
+})

@@ -7297,6 +7297,11 @@ model GoodsReceiptLine {
   // Stock or expense (owner, 2026-11-18): the receiver picks EXPENSE for a line → its lot is expensed on arrival
   // (lot class non_food, issued at once) and the receipt debits THIS account instead of a 12x0. Null = stock.
   expenseAccountCode    String?
+  // Equipment through a PO (owner, 2026-12-10): the asset class picked at receipt (the line is held on 1345), the
+  // outlet it is at, and the register request the CEO's GRN approval raised (procurement/poAssets.ts).
+  assetClassId          String?
+  assetLocationId       String?
+  assetRequestId        String?
   // GRNI write-off (supplier will never bill): finance/procurement REQUESTS, the CEO approves (approvals inbox type
   // 'grni_writeoff'); a CEO-raised request applies at once (decision 27). Posts 'procurement.grni_writeoff:<id>'.
   // The claim is a conditional update (writeOffRequestedAt IS NULL); the partial unique

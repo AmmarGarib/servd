@@ -309,7 +309,7 @@ export async function receiveGoodsTx(tx: Tx, input: ReceiveGoodsInput): Promise<
 
   // Stock or expense (owner, 2026-11-18): every expense account named must be usable in the receiving company.
   for (const code of new Set(input.lines.map((l) => l.expenseAccountCode).filter((c): c is string => !!c))) {
-    await assertReceiptExpenseAccountTx(tx, tenantId, code)
+    await assertReceiptExpenseAccountTx(tx, tenantId, code, { assetHolding: true })
   }
 
   // Every item's row, locked in id order, before the first lot is written.
@@ -836,8 +836,13 @@ export function receiptExpenseAccountOk(a: { code: string; type: string; isActiv
   return a.isActive && !a.controlledBy && (isOperatingExpense(a) || costOfSales) && !(n >= 6200 && n <= 6249) && !(n >= 6990 && n <= 6999)
 }
 
-export async function assertReceiptExpenseAccountTx(tx: Tx, tenantId: string, code: string): Promise<{ code: string; name: string }> {
+export async function assertReceiptExpenseAccountTx(tx: Tx, tenantId: string, code: string, opts: { assetHolding?: boolean } = {}): Promise<{ code: string; name: string }> {
   const acc = await tx.account.findFirst({ where: { tenantId, code }, select: { code: true, name: true, type: true, isActive: true, controlledBy: true, plSection: true } })
+  // Equipment through a PO (owner, 2026-12-10): the holding account 1345, only where the caller marked the line an asset.
+  if (opts.assetHolding && code === '1345') {
+    if (!acc || !acc.isActive) throw new AppError('ACCOUNT_NOT_FOUND', `This company's chart has no active account ${code} (Equipment received — to capitalise)`, 422)
+    return { code: acc.code, name: acc.name }
+  }
   if (!acc || !receiptExpenseAccountOk(acc)) throw new AppError('EXPENSE_ACCOUNT_NOT_ALLOWED', `${code} cannot take a received item — pick an expense or cost-of-sales account of this company`, 422)
   return { code: acc!.code, name: acc!.name }
 }

@@ -349,6 +349,12 @@ function ConfirmCard({ po }: { po: WfPo }) {
   const [note, setNote] = useState('')
   const [tried, setTried] = useState(false)
   const accounts = useExpenseAccounts(po.id)
+  // Equipment (owner, 2026-12-10): a line may go on the fixed-asset register — value 'asset:<classId>'.
+  const assetClasses = useQuery({
+    queryKey: ['procurement', 'asset-classes', po.id],
+    queryFn: () => api.get<Array<{ id: string; label: string }>>(`/procurement/purchase-orders/${po.id}/asset-classes`),
+    staleTime: 300_000, retry: false, meta: { background: true },
+  })
   // Unsaved typing survives Back / refresh (lib/formDraft.ts). Cleared once confirmed or sent back.
   const draft = useFormDraft(
     `po-confirm:${po.id}`,
@@ -358,7 +364,11 @@ function ConfirmCard({ po }: { po: WfPo }) {
   useEffect(() => { if (draft.restoredAt && note.trim()) setSendBack(true) }, [draft.restoredAt]) // eslint-disable-line react-hooks/exhaustive-deps
   const confirm = useMutation({
     mutationFn: () => api.post(`/procurement/purchase-orders/${po.id}/confirm-receipt`, {
-      lines: po.lines.map((l) => ({ poLineId: l.id, quantityReceived: round6((Number(qty[l.id]) || 0) * shown(l).factor), expenseAccountCode: expense[l.id] || null })),
+      lines: po.lines.map((l) => {
+        const pick = expense[l.id] || ''
+        const asset = pick.startsWith('asset:') ? pick.slice(6) : null
+        return { poLineId: l.id, quantityReceived: round6((Number(qty[l.id]) || 0) * shown(l).factor), expenseAccountCode: asset ? null : (pick || null), assetClassId: asset }
+      }),
     }),
     onSuccess: () => { draft.clear(); invalidateAll(qc, po.id) },
   })
@@ -392,13 +402,14 @@ function ConfirmCard({ po }: { po: WfPo }) {
                 className="s-input w-full" aria-label={`Stock or expense for ${l.inventoryItem?.name ?? 'item'}`}>
                 {/* A non-food item is always expensed (6045 unless another account is picked). */}
                 <option value="">{l.inventoryItem?.category === 'non_food' ? 'Expense — 6045 Operating Supplies' : 'Stock'}</option>
+                {(assetClasses.data ?? []).map((c) => <option key={c.id} value={`asset:${c.id}`}>Equipment (fixed asset) — {c.label}</option>)}
                 {(accounts.data ?? []).filter((a) => !(l.inventoryItem?.category === 'non_food' && a.code === '6045')).map((a) => <option key={a.code} value={a.code}>Expense — {a.code} {a.name}</option>)}
               </Select>
             </div>
           )
         })}
       </div>
-      <p className="text-[11px] text-s-muted">Stock goes on the shelf and is costed when used. Expense is booked straight to the account you pick — finance can change it when it checks.</p>
+      <p className="text-[11px] text-s-muted">Stock goes on the shelf and is costed when used. Expense is booked straight to the account you pick — finance can change it when it checks. Equipment (an oven, a fridge) goes on the fixed-asset register when the CEO approves the GRN.</p>
       {confirm.error && <p role="alert" className="text-xs text-s-red">{errOf(confirm.error)}</p>}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={bad || confirm.isPending} onClick={() => confirm.mutate()}>Confirm receipt</Button>
@@ -651,8 +662,9 @@ function GrnDetail({ id, onClose }: { id: string; onClose: () => void }) {
                 <td className="py-1.5 text-right font-semibold text-s-text">{fmtPkrWhole(l.invoicedCents)}</td>
                 <td className="py-1.5 pl-3 text-s-text min-w-[11rem]">
                   {l.receiptLineId && canSetExpense
+                    && l.expenseAccountCode !== '1345'
                     ? <ExpensePick grnId={g.id} poId={g.po?.id ?? null} lineId={l.receiptLineId} value={l.expenseAccountCode ?? ''} item={l.item} />
-                    : l.receiptLineId ? (l.expenseAccountCode ? `Expense — ${l.expenseAccountCode}` : 'Stock') : '—'}
+                    : l.receiptLineId ? (l.expenseAccountCode === '1345' ? 'Equipment — fixed-asset register' : l.expenseAccountCode ? `Expense — ${l.expenseAccountCode}` : 'Stock') : '—'}
                 </td>
               </tr>
               {l.approved && (

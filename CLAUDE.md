@@ -4399,3 +4399,18 @@ shipping.
   /procurement/purchase-orders` (raised date), `GET /procurement/grns` (received date) and `GET /procurement/bills`
   (bill date): with dates up to 500 rows, with none the newest 50 / 200 / 200. Admin: ONE pair of boxes
   `components/procurement/DateRange.tsx` (+ `DateRangeNote`) on all three lists. Tests: `tests/poApprovalChain.test.ts`.
+- **Fixed assets through a PO (owner, 2026-12-10: "Build route for fixed assets through PO" — "to log asset thru
+  PO").** Contract: header of `procurement/poAssets.ts`. NO new asset engine — two existing ones joined. At
+  confirm-receipt a line may be marked EQUIPMENT with its asset class (`assetClassId`, optional `assetLocationId`; list
+  `GET /procurement/purchase-orders/:id/asset-classes` = active NON-pooled classes of the PO's company; 422
+  `ASSET_CLASS_NOT_IN_COMPANY` / `ASSET_CLASS_REQUIRED` / `LOCATION_NOT_IN_COMPANY`): it is received like an expensed
+  line but to the holding account **1345 Equipment Received — to Capitalise** (canonical chart; Dr 1345 / Cr 2015;
+  `GoodsReceiptLine.assetClassId / assetLocationId / assetRequestId`, migration `20261210150000_po_asset_lines`). At
+  the CEO's GRN approval each such line raises fixed-asset request `add_existing` from chart account 1345
+  (`raiseGrnAssets` → `raiseRequest`; the CEO's own, so applied at once: Dr class cost / Cr 1345, on the register from
+  the received day, class default life). The bill (2015 → 2010) and its payment are the PO's own. Never fails the GRN
+  approval: a line that cannot be raised stays on 1345, is returned in `assets` and flagged
+  `po_asset_not_registered` (finance adds it from Add existing asset → From the chart of accounts → 1345). Only
+  the receipt may put a line on 1345 (`assertReceiptExpenseAccountTx {assetHolding}`); finance moving it to an expense
+  account clears the asset mark. Smallwares (pooled) still go through Quick buy. Tests: `tests/poApprovalChain.test.ts`.
+  Known: `tests/fixedAssetExisting.test.ts` has 2 date-dependent failures that predate this.

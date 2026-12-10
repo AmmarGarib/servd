@@ -570,7 +570,8 @@ export async function setGrnLineExpense(grnId: string, lineId: string, actor: Ac
       }, { tx })
       entryId = r.entryId ?? null
     }
-    await tx.goodsReceiptLine.update({ where: { id: line.id }, data: { expenseAccountCode: acc.code } })
+    // Moved off the equipment holding account: it is no longer an asset line.
+    await tx.goodsReceiptLine.update({ where: { id: line.id }, data: { expenseAccountCode: acc.code, assetClassId: null, assetLocationId: null } })
     await logGrnTx(tx, g.poId, actor.id, 'grn_line_expense', { grnId, grnNumber: g.grnNumber, lineId: line.id, item: line.description, from: was ?? 'stock', to: acc.code, journalEntryId: entryId, ...(afterApproval ? { afterApproval: true } : {}) })
     return { lineId, expenseAccountCode: acc.code, changed: true, journalEntryId: entryId }
   }, { timeout: 30_000 })

@@ -27,6 +27,7 @@ import { prisma } from '../../lib/prisma.js'
 import { requireAuth, ALL_STAFF, ADMIN_ONLY } from '../auth/middleware.js'
 import { AppError, NotFoundError } from '../../lib/errors.js'
 import { pktDateWindow } from '../../lib/dateWindow.js'
+import { ASSET_HOLDING_CODE, checkAssetPicks, poAssetClasses, raiseGrnAssets, stampAssetPicks } from './poAssets.js'
 import { receiptExpenseAccountOk } from './receiving.js'
 import { audit } from '../../lib/audit.js'
 import { resolveTenantScope } from '../../lib/tenantScope.js'
@@ -97,6 +98,12 @@ export async function registerPoWorkflowRoutes(fastify: FastifyInstance, deps: {
     return rows.filter(receiptExpenseAccountOk).map((a) => ({ code: a.code, name: a.name }))
   })
 
+  // Equipment through a PO (owner, 2026-12-10): the asset classes a received line may be put under.
+  fastify.get<{ Params: { id: string } }>('/purchase-orders/:id/asset-classes', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
+    const po = await guardPo(req, req.params.id)
+    return po.supplier.tenantId ? poAssetClasses(po.supplier.tenantId) : []
+  })
+
   fastify.post<{ Params: { id: string } }>('/purchase-orders/:id/complete', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
     const po = await guardPo(req, req.params.id)
     const body = z.object({
@@ -128,11 +135,17 @@ export async function registerPoWorkflowRoutes(fastify: FastifyInstance, deps: {
         notes: z.string().max(200).nullable().optional(),
         // Stock or expense (owner, 2026-11-18): an expense account code expenses the line on arrival; none = stock.
         expenseAccountCode: z.string().trim().min(1).max(20).nullable().optional(),
+        // Equipment (owner, 2026-12-10): the asset class → the line is held on 1345 and goes on the register at the CEO's GRN approval.
+        assetClassId: z.string().min(1).max(64).nullable().optional(),
+        assetLocationId: z.string().min(1).max(64).nullable().optional(),
       })).min(1).max(200),
       locationId: z.string().min(1).nullable().optional(),
       notes: z.string().max(500).nullable().optional(),
     }).parse(req.body ?? {})
-    const r = await confirmReceipt(po.id, actorOf(req), body)
+    if (po.supplier.tenantId) await checkAssetPicks(po.supplier.tenantId, body.lines)
+    else if (body.lines.some((l) => l.assetClassId)) throw new AppError('ASSET_CLASS_NOT_IN_COMPANY', 'This PO has no company', 422)
+    const r = await confirmReceipt(po.id, actorOf(req), { ...body, lines: body.lines.map((l) => (l.assetClassId ? { ...l, expenseAccountCode: ASSET_HOLDING_CODE } : l)) })
+    await stampAssetPicks(r.grn.id, body.lines)
     await audit({
       category: 'accounting', action: 'po.receipt_confirmed', entity: 'PurchaseOrder', entityId: po.id,
       userId: req.staffUser!.id, userEmail: req.staffUser!.email ?? null, tenantId: po.supplier.tenantId,
@@ -469,7 +482,10 @@ export async function registerPoWorkflowRoutes(fastify: FastifyInstance, deps: {
 
   fastify.post<{ Params: { id: string } }>('/grns/:id/approve', { preHandler: requireAuth(...ALL_STAFF) }, async (req) => {
     const { grant, tenantId } = await grnRight(req, req.params.id, 'grn', 'approve a GRN')
-    const r = await approveGrn(req.params.id, actorOf(req))
+    const r0 = await approveGrn(req.params.id, actorOf(req))
+    // Equipment lines go on the fixed-asset register now (procurement/poAssets.ts) — never fails the approval.
+    const assets = await raiseGrnAssets(req, req.params.id)
+    const r = { ...r0, assets }
     await auditApproval(req, { type: 'grn', id: req.params.id, tenantId, decision: 'approve', grant, entity: 'GoodsReceipt', metadata: { final: true, supplierBillId: r.supplierBillId, billNumber: r.billNumber, totalCents: r.totalCents } })
     return r
   })

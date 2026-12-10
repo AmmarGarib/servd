@@ -198,6 +198,7 @@ export const ACCT = {
   SRB_TAX_INPUT:            '1322',
   PREPAID:                  '1310',
   SUPPLIER_ADVANCES:        '1340',
+  EQUIPMENT_TO_CAPITALISE:  '1345',
   STAFF_LOANS:              '1350',
   RIDER_COD_RECEIVABLE:     '1351',
   CASH_ADVANCES:            '1355',
