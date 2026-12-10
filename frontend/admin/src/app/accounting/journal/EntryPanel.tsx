@@ -268,7 +268,7 @@ export function EntryPanel({ entryId, tenantId, onClose, onEditAmounts, onDuplic
             </>
           )}
 
-          {e.sourceType === 'manual' || e.reference?.startsWith('manual') ? (
+          {e.sourceType === 'manual' || e.reference?.startsWith('manual') || e.reference?.startsWith('ic.transfer:') ? (
             <RecordFiles ownerType="journal_entry" ownerId={e.id} tenantId={e.tenantId ?? undefined} canUpload={!!canAttach}
               emptyText="No supporting documents yet." />
           ) : null}

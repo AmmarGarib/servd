@@ -27,7 +27,7 @@
 //   capex_quote     CapexQuote       CAPITAL_READERS              CAPITAL_WRITERS (POST /capex/lines/:id/quotes)   /finance (capital)
 //   payment         JournalEntry (a payment — accounting/paymentsRegister.ts)   PAYMENT_READERS   PAYMENT_CLASSIFIERS   /accounting/payments (accounting) + requireModule('accounting') on write
 //                   — the supporting documents of a payment's tax status / reason for non-deduction (2026-10-20)
-//   journal_entry   JournalEntry (a MANUAL entry, reference 'manual:…')   FINANCIALS_VIEWERS (GET /accounting/ledger)   JOURNAL_POSTERS   /accounting/ledger (read) · /accounting/journal (write)
+//   journal_entry   JournalEntry (a MANUAL entry, reference 'manual:…', or an inter-company transfer's, 'ic.transfer:…')   FINANCIALS_VIEWERS (GET /accounting/ledger)   JOURNAL_POSTERS   /accounting/ledger (read) · /accounting/journal (write)
 //                   — the supporting documents of a manual journal entry (owner, 2026-10-20)
 //
 //   purchase_order  PurchaseOrder  AP_READERS + its requester / buyer   its buyer, requester, the CEO, finance (accounting)   /procurement/purchase-orders (procurement; reads + accounting) — the supplier's invoice (owner, 2026-11-05)
@@ -265,7 +265,9 @@ const journalEntry: RecordFileProvider = {
     await gateAs(req, mode === 'read' ? '/accounting/ledger' : '/accounting/journal', mode)
     const ids = idsOf(await scopeTenantWhere(req, scopeMode(mode)))
     const e = await prisma.journalEntry.findFirst({
-      where: { id: ownerId, tenantId: { in: ids }, reference: { startsWith: MANUAL_PREFIX } },
+      // A manual entry, or an inter-company transfer's entry in THIS company (owner, 2026-12-10: "Need to attach
+      // supporting in this entry" — a settlement through accounts). Every other system entry keeps its own document.
+      where: { id: ownerId, tenantId: { in: ids }, OR: [{ reference: { startsWith: MANUAL_PREFIX } }, { reference: { startsWith: 'ic.transfer:' } }] },
       select: { tenantId: true },
     })
     if (!e?.tenantId) throw new NotFoundError('JournalEntry', ownerId)

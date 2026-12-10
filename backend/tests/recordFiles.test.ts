@@ -350,6 +350,15 @@ describe('record files: journal_entry keeps the manual-journal rule (2026-10-20)
       lines: [{ accountCode: '6040', type: 'debit', amountCents: 1_000 }, { accountCode: '1010', type: 'credit', amountCents: 1_000 }],
     })
     expect((await call('finA', 'POST', `/record-files/journal_entry/${sys.entryId}`, { files: [pdf] })).statusCode).toBe(404)
+    // An inter-company transfer's entry carries supporting documents too (owner, 2026-12-10); never for company B.
+    const ic = await postJournalEntry({
+      tenantId: A.tenantId, sourceType: 'ic.transfer', sourceId: `ic-${RUN}`, description: 'Inter-company settlement',
+      lines: [{ accountCode: '6040', type: 'debit', amountCents: 1_000 }, { accountCode: '1010', type: 'credit', amountCents: 1_000 }],
+    })
+    expect((await call('finB', 'POST', `/record-files/journal_entry/${ic.entryId}`, { files: [pdf] })).statusCode).toBe(404)
+    expect((await call('mgrA', 'POST', `/record-files/journal_entry/${ic.entryId}`, { files: [pdf] })).statusCode).toBe(403)
+    expect((await call('finA', 'POST', `/record-files/journal_entry/${ic.entryId}`, { files: [pdf] })).statusCode).toBe(201)
+    expect((await call('ceoA', 'GET', `/record-files/journal_entry/${ic.entryId}`)).json().files ?? (await call('ceoA', 'GET', `/record-files/journal_entry/${ic.entryId}`)).json()).toBeTruthy()
   })
 
   it('finance attaches documents to a POSTED entry in closed books at once — the entry is untouched, no approval (owner, 2026-11-04)', async () => {

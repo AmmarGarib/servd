@@ -4365,3 +4365,8 @@ shipping.
   sales); reopen / cancel need a reason ≥10. Not built: tagging till bills to an event, stock taken from the kitchen
   (use "other cost"). The marketing calendar's `ContentEvent` is planning only — a different thing. Admin:
   `/finance/events` (sidebar: Procurement → Events, Accounting → Events). Tests: `tests/businessEvents.test.ts`.
+- **Inter-company transfer entries carry supporting documents (owner, 2026-12-10: "Need to attach supporting in this
+  entry" — a settlement through accounts).** The record-files provider `journal_entry` admits a manual entry OR an
+  `ic.transfer:` entry of the caller's company (same people: read = ledger readers, attach = `JOURNAL_POSTERS` with
+  `accounting`; the other company's side is its own entry — 404 across companies). The Journals entry panel shows the
+  files section on both. Every other system entry keeps its own document's files. Tests: `tests/recordFiles.test.ts`.
