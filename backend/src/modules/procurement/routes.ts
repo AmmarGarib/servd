@@ -780,11 +780,22 @@ export async function procurementRoutes(fastify: FastifyInstance) {
 
   // ── Purchase Orders ────────────────────────────────────────────────────────
 
-  fastify.get<{ Querystring: { supplierId?: string; status?: string; limit?: string } }>(
+  fastify.get<{ Querystring: { supplierId?: string; status?: string; limit?: string; from?: string; to?: string } }>(
     '/purchase-orders',
     { preHandler: requireAuth(...AP_READERS) },
     async (req) => {
-      const limit = Math.min(parseInt(req.query.limit ?? '50', 10), 200)
+      // Raised-date window (owner, 2026-12-10: "I need to be able to see all historical POs … the date filter is
+      // better"): `from` / `to` are Karachi days (YYYY-MM-DD). With a window the list is up to 500, else the newest 50.
+      const dayRe = /^\d{4}-\d{2}-\d{2}$/
+      const { from, to } = req.query
+      if ((from && !dayRe.test(from)) || (to && !dayRe.test(to))) throw new AppError('INVALID_DATE', 'Pick dates as YYYY-MM-DD', 422)
+      if (from && to && from > to) throw new AppError('INVALID_DATE', 'The "from" date is after the "to" date', 422)
+      const raised = {
+        ...(from && { gte: new Date(`${from}T00:00:00.000+05:00`) }),
+        ...(to && { lte: new Date(`${to}T23:59:59.999+05:00`) }),
+      }
+      const dated = !!(from || to)
+      const limit = Math.max(1, Math.min(parseInt(req.query.limit ?? (dated ? '500' : '50'), 10) || 50, dated ? 500 : 200))
       // Scope by supplier.tenantId — that's the single tenant anchor for
       // every procurement entity. PO returns include the supplier so the
       // result already carries the tenant context downstream consumers need.
@@ -792,6 +803,7 @@ export async function procurementRoutes(fastify: FastifyInstance) {
       const rows = await prisma.purchaseOrder.findMany({
         where: {
           supplier: tenantWhere,
+          ...(dated && { createdAt: raised }),
           ...(req.query.supplierId && { supplierId: req.query.supplierId }),
           // One status, or several comma-separated (the workflow's stages: 'approved,sent,partial' = buying).
           ...(req.query.status     && { status: req.query.status.includes(',') ? { in: req.query.status.split(',').slice(0, 10) } : req.query.status }),

@@ -474,11 +474,17 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
   const [markSentNote, setMarkSentNote] = useState('')
   const [triedReason, setTriedReason] = useState(false)
 
+  // Raised-date window (owner, 2026-12-10): none = the newest 50; with dates, every PO raised in them (up to 500).
+  const [poFrom, setPoFrom] = useState('')
+  const [poTo, setPoTo] = useState('')
   const qs = new URLSearchParams()
   if (statusFilter) qs.set('status', statusFilter)
+  if (poFrom) qs.set('from', poFrom)
+  if (poTo) qs.set('to', poTo)
+  const poDated = !!(poFrom || poTo)
 
   const { data: orders = [], isLoading } = useQuery({
-    queryKey: ['procurement', 'pos', statusFilter],
+    queryKey: ['procurement', 'pos', statusFilter, poFrom, poTo],
     queryFn: () => api.get<PurchaseOrder[]>(`/procurement/purchase-orders?${qs}`),
   })
 
@@ -541,12 +547,24 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
             </button>
           ))}
         </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-s-muted">Raised from
+            <Input type="date" value={poFrom} max={poTo || undefined} onChange={(e) => setPoFrom(e.target.value)} className="block w-auto mt-0.5 py-1 text-xs" aria-label="POs raised from" />
+          </label>
+          <label className="text-xs text-s-muted">to
+            <Input type="date" value={poTo} min={poFrom || undefined} onChange={(e) => setPoTo(e.target.value)} className="block w-auto mt-0.5 py-1 text-xs" aria-label="POs raised to" />
+          </label>
+          {poDated && <button type="button" onClick={() => { setPoFrom(''); setPoTo('') }} className="text-xs text-primary underline pb-1.5">Clear dates</button>}
+        </div>
         <Button type="submit" onClick={() => setShowCreate(true)}
           className="ml-auto">
           + New PO
         </Button>
       </div>
 
+      {!isLoading && (poDated
+        ? <p className="text-xs text-s-muted">{orders.length} purchase order{orders.length === 1 ? '' : 's'} raised in these dates.{orders.length >= 500 ? ' Only the newest 500 are listed — pick a shorter range to see the rest.' : ''}</p>
+        : orders.length >= 50 && <p className="text-xs text-s-muted">Showing the newest 50. Pick dates above to see older purchase orders.</p>)}
       {sentNote && <p role="status" className="rounded-lg border border-s-border bg-s-surface px-3 py-2 text-sm font-semibold text-success">{sentNote}</p>}
       {showCreate && !waitingForItem && (fromCash ? (
         // From a cash request's "This is a purchase" tick (owner, 2026-11-16): the items are listed here and the PO goes

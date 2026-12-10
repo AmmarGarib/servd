@@ -4389,3 +4389,8 @@ shipping.
   bill's company — never 5040 / 5050, 6200–6249 / 6990–6999 (422 `NOT_AN_EXPENSE_CODE` / `ACCOUNT_NOT_FOUND`). The New
   Supplier Bill dropdown lists the same set (`frontend/admin/src/lib/accountSection.ts isBillExpenseAccount`). Cash
   vouchers, petty cash and OpEx keep operating-expense only. Tests: `tests/apFinanceFinal.test.ts`.
+- **The PO list has a raised-date filter (owner, 2026-12-10: "I need to be able to see all historical POs … the date
+  filter is better").** `GET /procurement/purchase-orders?from&to` (Karachi days, YYYY-MM-DD, on the PO's raised date;
+  422 `INVALID_DATE`): with a window every PO raised in it, newest first, up to 500; with none the newest 50 as before.
+  Same scope and status filter. Admin: "Raised from / to" above the PO list, with a line saying what is listed.
+  Tests: `tests/poApprovalChain.test.ts`.

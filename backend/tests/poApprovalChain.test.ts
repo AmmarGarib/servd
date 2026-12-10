@@ -1262,3 +1262,20 @@ describe('the Ingredients sheet takes what the buyer really paid (owner, 2026-11
     expect(prices.get(mButter.id)!.latestPerBase! * 1000).toBeCloseTo(370_750)
   })
 })
+
+describe('the PO list takes a raised-date window (owner, 2026-12-10)', () => {
+  it('lists POs raised in the dates, older ones included; a bad date is refused', async () => {
+    const any = await prisma.purchaseOrder.findFirst({ where: { supplier: { tenantId: { not: null } } }, orderBy: { createdAt: 'desc' }, select: { id: true, createdBy: true, supplier: { select: { tenantId: true } } } })
+    expect(any).toBeTruthy()
+    await prisma.purchaseOrder.update({ where: { id: any!.id }, data: { createdAt: new Date('2025-03-15T07:00:00.000Z') } })
+    const inWindow = await call('chefA', 'GET', '/procurement/purchase-orders?from=2025-03-01&to=2025-03-31')
+    expect(inWindow.statusCode).toBe(200)
+    const ids = (inWindow.json() as Array<{ id: string }>).map((r) => r.id)
+    const mine = (await call('chefA', 'GET', `/procurement/purchase-orders/${any!.id}`)).statusCode === 200
+    expect(ids.includes(any!.id)).toBe(mine)
+    const outside = await call('chefA', 'GET', '/procurement/purchase-orders?from=2025-04-01&to=2025-04-30')
+    expect((outside.json() as Array<{ id: string }>).some((r) => r.id === any!.id)).toBe(false)
+    expect((await call('chefA', 'GET', '/procurement/purchase-orders?from=nonsense')).statusCode).toBe(422)
+    expect((await call('chefA', 'GET', '/procurement/purchase-orders?from=2025-05-02&to=2025-05-01')).statusCode).toBe(422)
+  })
+})
