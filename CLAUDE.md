@@ -4321,3 +4321,9 @@ shipping.
   `NOT_A_STOCK_ITEM`). A prep batch never lists it as short (`crosschecks/routes.ts`), it is off the counts-due list and
   the shopping list's demand. It stays on recipes (costed at its price, normally none). Separate from "Issued on
   receipt" (bought, expensed at delivery, per company). Tests: `tests/notStockedIngredient.test.ts`.
+- **Inventory has an All / Prepared / Raw switch (owner, 2026-12-10: "I want to see prepared par stock we have available
+  for service").** `app/inventory/page.tsx kindView`: Prepared = items of `kind 'prep'` (what prep batches made and the
+  outlet still holds), Raw = everything else; remembered per device (localStorage `servd_inventory_kind_v1`). Frontend
+  only, no second list — portions against the day's target stay on the Par board (`/par-sheet`), linked from the
+  Prepared view. A PO line's RATE prints its paisa (`lib/money.ts fmtPkrRate`: "PKR 5.50", whole when none) — totals
+  stay whole rupees.

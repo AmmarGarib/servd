@@ -175,6 +175,16 @@ export default function InventoryPage() {
   const [showAdd, setShowAdd] = useState(false)
   // Item groups (owner, 2026-11-07: "Add groups to the Inventory page too"): '' = all, 'none' = not in a group.
   const [groupFilter, setGroupFilter] = useState('')
+  // Raw / Prepared switch (owner, 2026-12-10: "I want to see prepared par stock we have available for service").
+  // Remembered on this device, so whoever only wants the prepared list lands on it.
+  const [kindView, setKindView] = useState<'all' | 'prep' | 'raw'>('all')
+  useEffect(() => {
+    try { const v = window.localStorage.getItem('servd_inventory_kind_v1'); if (v === 'prep' || v === 'raw') setKindView(v) } catch { /* no storage */ }
+  }, [])
+  const pickKind = (v: 'all' | 'prep' | 'raw') => {
+    setKindView(v)
+    try { window.localStorage.setItem('servd_inventory_kind_v1', v) } catch { /* no storage */ }
+  }
   // A panel's Save was pressed once: show what is missing next to each field.
   const [tried, setTried] = useState(false)
   const [addForm, setAddForm] = useState({ name: '', unit: 'kg', parLevel: '', category: '', notes: '', tenantId: '' })
@@ -481,7 +491,9 @@ export default function InventoryPage() {
   // an item joins Inventory once you give it a par level or log stock.
   const tracked = items.filter((i) => i.currentStock > 0 || i.parLevel > 0)
   const groupChoices = [...new Map(tracked.filter((i) => i.group).map((i) => [i.group!.id, i.group!])).values()].sort((a, b) => a.name.localeCompare(b.name))
-  const shown = tracked.filter((i) => !groupFilter || (groupFilter === 'none' ? !i.group : i.group?.id === groupFilter))
+  const prepCount = tracked.filter((i) => i.kind === 'prep').length
+  const ofKind = tracked.filter((i) => kindView === 'all' || (kindView === 'prep' ? i.kind === 'prep' : i.kind !== 'prep'))
+  const shown = ofKind.filter((i) => !groupFilter || (groupFilter === 'none' ? !i.group : i.group?.id === groupFilter))
 
   const grouped: Record<string, InventoryItem[]> = {}
   for (const item of shown) {
@@ -961,6 +973,21 @@ export default function InventoryPage() {
                     )}
                     {iorNote && <p role="status" className="basis-full text-xs font-semibold text-s-text">{iorNote}</p>}
                   </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div role="group" aria-label="Which stock to show" className="inline-flex rounded-lg border border-s-border overflow-hidden">
+                    {([['all', `All (${tracked.length})`], ['prep', `Prepared (${prepCount})`], ['raw', `Raw (${tracked.length - prepCount})`]] as const).map(([v, label]) => (
+                      <button key={v} type="button" aria-pressed={kindView === v} onClick={() => pickKind(v)}
+                        className={`px-3 py-1.5 text-sm font-semibold [@media(pointer:coarse)]:min-h-11 ${kindView === v ? 'bg-primary text-primary-on' : 'bg-s-card text-s-text hover:bg-s-bg-soft'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {kindView === 'prep' && <span className="text-xs text-s-muted">What the kitchen has made and still holds. In portions, against today&rsquo;s target: <Link href="/par-sheet" className="text-primary-ink underline">Par board</Link>.</span>}
+                </div>
+                {kindView !== 'all' && shown.length === 0 && !groupFilter && (
+                  <p className="text-sm text-s-muted">{kindView === 'prep' ? 'Nothing prepared is on hand. Stock appears here once the kitchen logs a prep batch.' : 'No raw stock on hand.'}</p>
                 )}
 
                 {groupChoices.length > 0 && (
