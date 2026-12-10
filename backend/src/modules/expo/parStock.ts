@@ -4,7 +4,8 @@
 // the running count is lib/reservation.ts's `avail:{menuItemId}`. A service
 // counter only: never stock, FIFO lots or the ledger.
 //
-//   GET /expo/par-stock?conceptId=   every dish of the brand: set, left, on/off
+//   GET /expo/par-stock?conceptId=   every dish of the brand: set, left, on/off, and what the site's stock
+//       supports (stockSupports / limitedBy — a check only, ./stockPortions.ts)
 //   PUT /expo/par-stock {menuItemId, portions: int ≥ 0 | null}
 //       portions = what is LEFT now (expo's count wins over the running one);
 //       null = no limit. 0 sells the dish out; > 0 switches it back on only when
@@ -24,6 +25,7 @@ import { assertConceptOwned, scopeTenantWhere } from '../../lib/tenantScope.js'
 import { getBatchAvailability, seedAvailability } from '../../lib/reservation.js'
 import { PAR_STOCK_SET, sellOut, backOnIfSoldOutByPar, standingParStockOut } from '../../lib/parStock.js'
 import { emitAvailabilityChange } from '../../lib/ws.js'
+import { stockSupportsFor, type StockSupport } from './stockPortions.js'
 
 /** Who sets par stock: the expo station's runners and the managers (the label-settings list). */
 const PAR_STOCK_EDITORS: UserRole[] = [...MANAGERS, 'expediter']
@@ -40,6 +42,7 @@ export async function parStockRoutes(fastify: FastifyInstance) {
     async (req) => {
       const conceptId = z.string().uuid().parse(req.query.conceptId)
       await assertConceptOwned(req, conceptId, 'read')
+      const brand = await prisma.concept.findUniqueOrThrow({ where: { id: conceptId }, select: { tenantId: true } })
       const dishes = await prisma.menuItem.findMany({
         where: { conceptId, deletedAt: null },
         select: {
@@ -49,8 +52,14 @@ export async function parStockRoutes(fastify: FastifyInstance) {
         orderBy: [{ category: { sortOrder: 'asc' } }, { name: 'asc' }],
       })
       const left = await getBatchAvailability(dishes.map((d) => ({ id: d.id, portionsAvailable: d.portionsAvailable ?? null })))
+      // "Stock supports N" (owner, 2026-12-10) — a check beside expo's count; a failure here never fails the list.
+      const supports = brand.tenantId
+        ? await stockSupportsFor({ tenantId: brand.tenantId, conceptId, menuItemIds: dishes.map((d) => d.id) })
+          .catch((err: Error) => { console.warn('[par-stock] stock supports failed:', err.message); return new Map<string, StockSupport>() })
+        : new Map<string, StockSupport>()
       return {
         items: dishes.map((d) => ({
+          ...(supports.get(d.id) ?? { stockSupports: null, limitedBy: null, stockNote: null }),
           menuItemId: d.id,
           name: d.name,
           category: d.category?.name ?? null,

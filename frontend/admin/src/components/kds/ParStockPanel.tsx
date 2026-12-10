@@ -21,6 +21,10 @@ interface ParRow {
   portionsSet: number | null
   left: number | null
   isAvailable: boolean
+  /** What the kitchen's stock supports (a check only — never a limit): whole plates, the item that runs out first. */
+  stockSupports?: number | null
+  limitedBy?: string | null
+  stockNote?: 'no_recipe' | 'not_tracked' | null
 }
 interface PickerConcept { id: string; name: string }
 
@@ -64,7 +68,7 @@ export function ParStockPanel() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-kds-text">Par stock today</h2>
-          <p className="text-xs text-kds-subtext">Portions left per dish. Every sale counts down; at 0 the dish is sold out. No limit = unlimited.</p>
+          <p className="text-xs text-kds-subtext">Portions left per dish. Every sale counts down; at 0 the dish is sold out. No limit = unlimited. &ldquo;Stock supports&rdquo; is what servd works out from the stock on hand: weigh before service and check it.</p>
         </div>
         {brands && brands.length > 1 && (
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Brand">
@@ -126,6 +130,17 @@ function ParRowItem({ row, busy, onSet }: { row: ParRow; busy: boolean; onSet: (
         </span>
       </div>
       {!row.isAvailable && !out && <p className="mt-1 text-xs text-kds-amber">Switched off (86&apos;d) — par stock does not switch it on.</p>}
+      {row.stockSupports != null ? (
+        <p className={`mt-1 break-words text-xs ${limited && (row.left ?? 0) > row.stockSupports ? 'font-bold text-kds-amber' : 'text-kds-subtext'}`}>
+          Stock supports <span className="font-black tabular-nums">{row.stockSupports}</span>
+          {row.limitedBy ? <> · runs out first: {row.limitedBy}</> : null}
+          {limited && (row.left ?? 0) > row.stockSupports ? <> · your count is {(row.left ?? 0) - row.stockSupports} above it</> : null}
+        </p>
+      ) : row.stockNote === 'no_recipe' ? (
+        <p className="mt-1 text-xs text-kds-subtext">No approved recipe: servd cannot work out portions.</p>
+      ) : row.stockNote === 'not_tracked' ? (
+        <p className="mt-1 text-xs text-kds-subtext">Nothing on its recipe is held as stock.</p>
+      ) : null}
       <form className="mt-2 flex flex-wrap items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); if (valid) onSet(n) }}>
         <button type="button" aria-label={`One less ${row.name}`} disabled={busy || !limited || (row.left ?? 0) <= 0} onClick={() => step(-1)}
           className="flex h-11 w-11 items-center justify-center rounded-lg border border-kds-border text-kds-text disabled:opacity-40"><Minus size={16} aria-hidden="true" /></button>

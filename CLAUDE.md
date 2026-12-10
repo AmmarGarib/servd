@@ -4327,3 +4327,11 @@ shipping.
   only, no second list — portions against the day's target stay on the Par board (`/par-sheet`), linked from the
   Prepared view. A PO line's RATE prints its paisa (`lib/money.ts fmtPkrRate`: "PKR 5.50", whole when none) — totals
   stay whole rupees.
+- **"Stock supports N" beside expo's par stock (owner, 2026-12-10: "Im good with A … Servd has a number and expo will do
+  daily weight audit pre service and verify that number").** `modules/expo/stockPortions.ts stockSupportsFor`: per dish,
+  one plate through the SALE's own explosion (`consumptionPerLine` at the brand's cooking site — a prep item where the
+  site has made it, else raw) against the site's stock for the brand (own lots, then shared); the smallest on hand ÷ per
+  plate = `stockSupports`, `limitedBy` names the item. On `GET /expo/par-stock` rows (+ `stockNote` no_recipe |
+  not_tracked). A CHECK only — never limits the till, never moves expo's counter, writes nothing; "Not a stock item",
+  issued-on-receipt, non-food and packaging are left out. Admin: a line per dish on `ParStockPanel` (amber when expo's
+  count is above it). Tests: `tests/parStock.test.ts`.

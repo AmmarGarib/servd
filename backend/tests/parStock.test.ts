@@ -160,3 +160,39 @@ describe('par stock today', () => {
     expect((await call(expoB, 'GET', `/menu/${A.conceptId}/par-left`)).statusCode).toBe(404)
   })
 })
+
+describe('stock supports N beside the par stock (a check only)', () => {
+  it('portions = on hand ÷ per plate, limited by the shortest item; no recipe = no figure; never limits a sale', async () => {
+    const { addLotTx, ensureFifoReady } = await import('../src/lib/stockLedger.js')
+    await ensureFifoReady(A.tenantId)
+    await prisma.conceptLocation.create({ data: { conceptId: A.conceptId, locationId: A.locationId, isPrimary: true } }).catch(() => undefined)
+    const mk = async (name: string, extra: Record<string, unknown> = {}) =>
+      (await prisma.inventoryItem.create({ data: { name, unit: 'g', tenantId: A.tenantId, category: 'dry_goods', unitCostCents: 10, ...extra } })).id
+    const rice = await mk('Par rice'); const milk = await mk('Par milk'); const water = await mk('Par water', { notStocked: true })
+    const lot = (itemId: string, qty: number) => prisma.$transaction((tx) => addLotTx(tx, {
+      tenantId: A.tenantId, inventoryItemId: itemId, qty, unitCostCents: 10, kind: 'opening', lotSourceType: 'opening',
+      lotSourceId: `par-${itemId}`, movementSourceType: 'test', movementSourceId: `par-${itemId}`, receivedAt: new Date(Date.now() - 86_400_000), locationId: A.locationId,
+    }))
+    await lot(rice, 1_000)   // 100 g a plate → 10
+    await lot(milk, 550)     // 100 g a plate → 5 (the limit)
+    await prisma.recipe.deleteMany({ where: { menuItemId: { in: [A.items.kheer, A.items.nihari] } } })
+    await prisma.recipe.create({ data: {
+      kind: 'plate', menuItemId: A.items.kheer, servings: 1, status: 'production', tenantId: A.tenantId,
+      ingredients: { create: [
+        { inventoryItemId: rice, quantity: 100, unit: 'g' }, { inventoryItemId: milk, quantity: 100, unit: 'g' },
+        { inventoryItemId: water, quantity: 200, unit: 'g' },   // not a stock item — never the limit
+      ] },
+    } })
+    type Row = { menuItemId: string; stockSupports: number | null; limitedBy: string | null; stockNote: string | null; left: number | null }
+    const rows = async () => (await call(expoA, 'GET', `/expo/par-stock?conceptId=${A.conceptId}`)).json().items as Row[]
+    const kheer = (await rows()).find((r) => r.menuItemId === A.items.kheer)!
+    expect(kheer).toMatchObject({ stockSupports: 5, limitedBy: 'Par milk', stockNote: null })
+    expect((await rows()).find((r) => r.menuItemId === A.items.nihari)).toMatchObject({ stockSupports: null, stockNote: 'no_recipe' })
+    // Expo may still set more than the stock supports — it is a check, not a limit.
+    expect((await call(expoA, 'PUT', '/expo/par-stock', { menuItemId: A.items.kheer, portions: 40 })).statusCode).toBe(200)
+    expect((await rows()).find((r) => r.menuItemId === A.items.kheer)).toMatchObject({ left: 40, stockSupports: 5 })
+    // Company B never reads A's list.
+    expect((await call(expoB, 'GET', `/expo/par-stock?conceptId=${A.conceptId}`)).statusCode).toBe(404)
+    await call(expoA, 'PUT', '/expo/par-stock', { menuItemId: A.items.kheer, portions: null })
+  })
+})
