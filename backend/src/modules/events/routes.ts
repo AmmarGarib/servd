@@ -35,9 +35,10 @@ import { audit } from '../../lib/audit.js'
 import { resolveTenantScope, scopeTenantWhere, assertConceptOwned } from '../../lib/tenantScope.js'
 import { activeTenantOr422 } from '../procurement/scope.js'
 import { toCents, zMoneyCents } from '../../lib/money.js'
+import { fmtPktDate } from '../accounting/dates.js'
 
 const EVENT_ROLES = [...PROCUREMENT_TEAM, 'finance'] as UserRole[]
-const KINDS = ['purchase_order', 'cash_voucher', 'manual'] as const
+const KINDS = ['purchase_order', 'cash_voucher', 'manual', 'leftover'] as const
 const DEAD_VOUCHER = ['rejected', 'cancelled', 'voided']
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31')
 const asDate = (d: string) => new Date(`${d}T00:00:00.000Z`)
@@ -74,6 +75,7 @@ async function linesOf(tenantId: string, costs: CostRow[]): Promise<Line[]> {
       const counted = !DEAD_VOUCHER.includes(v.status)
       return { id: c.id, kind: c.kind, refId: v.id, label: v.number, detail: [v.purpose, v.payeeName].filter(Boolean).join(' — ') || null, status: v.status, amountCents: counted ? v.amountCents : 0, counted, link: `/finance/cash-vouchers?id=${v.id}`, date: iso(v.createdAt) }
     }
+    if (c.kind === 'leftover') return { id: c.id, kind: 'leftover', refId: null, label: c.description ?? 'Leftover stock', detail: null, status: null, amountCents: toCents(c.amountCents), counted: true, link: null, date: iso(c.createdAt) }
     return { id: c.id, kind: 'manual', refId: null, label: c.description ?? 'Other cost', detail: null, status: null, amountCents: toCents(c.amountCents), counted: true, link: null, date: iso(c.createdAt) }
   })
 }
@@ -101,6 +103,22 @@ export async function tillSalesOf(tenantId: string, eventIds: string[]): Promise
   return out
 }
 
+/** A multi-day event's till sales day by day (Karachi days), from its event shifts. */
+export async function tillDaysOf(tenantId: string, eventId: string): Promise<Array<{ date: string; cents: number; bills: number }>> {
+  const shifts = await prisma.shift.findMany({ where: { tenantId, businessEventId: eventId }, select: { id: true } })
+  if (!shifts.length) return []
+  const orders = await prisma.order.findMany({
+    where: { shiftId: { in: shifts.map((x) => x.id) }, status: 'completed', concept: { tenantId } },
+    select: { placedAt: true, totalCents: true, taxCents: true, tipCents: true }, take: 20000,
+  })
+  const by = new Map<string, { cents: number; bills: number }>()
+  for (const o of orders) {
+    const d = fmtPktDate(o.placedAt); const r = by.get(d) ?? { cents: 0, bills: 0 }
+    r.cents += o.totalCents - o.taxCents - o.tipCents; r.bills += 1; by.set(d, r)
+  }
+  return [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, r]) => ({ date, ...r }))
+}
+
 /** Put a PO on an event (the PO form's "this purchase is for an event"; the same rule as POST /:id/costs). */
 export async function attachPoToEvent(a: { tenantId: string; eventId: string; poId: string; userId: string }): Promise<void> {
   const ev = await prisma.businessEvent.findFirst({ where: { id: a.eventId, tenantId: a.tenantId }, select: { id: true, status: true } })
@@ -125,9 +143,12 @@ export async function eventsOfPos(poIds: string[]): Promise<Map<string, { id: st
 const resultOf = (lines: Line[], typedCents: number | null, till?: { cents: number; bills: number; shifts: number }) => {
   const tillSalesCents = till?.cents ?? 0
   const salesCents = typedCents == null && !till?.shifts ? null : (typedCents ?? 0) + tillSalesCents
-  const costCents = lines.reduce((t, l) => t + l.amountCents, 0)
+  // Cost = what was spent − the value of stock left over at the end (owner, 2026-12-11).
+  const leftoverCents = lines.filter((l) => l.kind === 'leftover').reduce((t, l) => t + l.amountCents, 0)
+  const spentCents = lines.filter((l) => l.kind !== 'leftover').reduce((t, l) => t + l.amountCents, 0)
+  const costCents = spentCents - leftoverCents
   const profitCents = salesCents == null ? null : salesCents - costCents
-  return { costCents, salesCents, tillSalesCents, tillBills: till?.bills ?? 0, eventShifts: till?.shifts ?? 0, otherSalesCents: typedCents, profitCents, marginPct: salesCents && profitCents != null ? Math.round((profitCents / salesCents) * 1000) / 10 : null }
+  return { costCents, spentCents, leftoverCents, salesCents, tillSalesCents, tillBills: till?.bills ?? 0, eventShifts: till?.shifts ?? 0, otherSalesCents: typedCents, profitCents, marginPct: salesCents && profitCents != null ? Math.round((profitCents / salesCents) * 1000) / 10 : null }
 }
 
 export async function eventRoutes(fastify: FastifyInstance) {
@@ -190,7 +211,28 @@ export async function eventRoutes(fastify: FastifyInstance) {
     const costs = await prisma.businessEventCost.findMany({ where: { eventId: ev.id, tenantId: ev.tenantId }, orderBy: { createdAt: 'asc' } })
     const lines = await linesOf(ev.tenantId, costs)
     const till = (await tillSalesOf(ev.tenantId, [ev.id])).get(ev.id)
-    return { ...shape(ev), lines, ...resultOf(lines, ev.salesCents == null ? null : toCents(ev.salesCents), till) }
+    return { ...shape(ev), lines, days: await tillDaysOf(ev.tenantId, ev.id), ...resultOf(lines, ev.salesCents == null ? null : toCents(ev.salesCents), till) }
+  })
+
+  // What the event's POs bought, line by line — for "log leftover stock" (quantity left × the rate paid).
+  fastify.get<{ Params: { id: string } }>('/:id/po-items', auth, async (req) => {
+    const ev = await eventOf(req, req.params.id, 'read')
+    const costs = await prisma.businessEventCost.findMany({ where: { eventId: ev.id, tenantId: ev.tenantId, kind: 'purchase_order' }, select: { refId: true } })
+    const poIds = costs.map((c) => c.refId).filter((x): x is string => !!x)
+    if (!poIds.length) return []
+    const rows = await prisma.purchaseOrderLine.findMany({
+      where: { purchaseOrderId: { in: poIds }, purchaseOrder: { supplier: { tenantId: ev.tenantId }, status: { not: 'cancelled' } } },
+      select: { id: true, quantityOrdered: true, unitCostCents: true, orderUnit: true, orderUnitFactor: true, orderUnitCostCents: true, inventoryItem: { select: { name: true, unit: true } }, purchaseOrder: { select: { reference: true } } },
+    })
+    return rows.map((l) => {
+      const inOrderUnit = !!l.orderUnit && l.orderUnitCostCents != null && l.orderUnitFactor > 0
+      return {
+        id: l.id, name: l.inventoryItem.name, po: l.purchaseOrder.reference,
+        unit: inOrderUnit ? l.orderUnit! : l.inventoryItem.unit,
+        quantity: inOrderUnit ? Math.round((l.quantityOrdered / l.orderUnitFactor) * 1000) / 1000 : l.quantityOrdered,
+        rateCents: inOrderUnit ? l.orderUnitCostCents! : l.unitCostCents,
+      }
+    })
   })
 
   fastify.patch<{ Params: { id: string } }>('/:id', auth, async (req) => {
@@ -247,6 +289,8 @@ export async function eventRoutes(fastify: FastifyInstance) {
     z.object({ kind: z.literal('purchase_order'), refId: z.string().min(1).max(64) }),
     z.object({ kind: z.literal('cash_voucher'), refId: z.string().min(1).max(64) }),
     z.object({ kind: z.literal('manual'), description: z.string().trim().min(2).max(200), amountCents: zMoneyCents('Amount', { sign: 'positive' }) }),
+    // Stock left over at the end (owner, 2026-12-11): its value comes OFF the event's cost — it is still ours to use.
+    z.object({ kind: z.literal('leftover'), description: z.string().trim().min(2).max(200), amountCents: zMoneyCents('Value', { sign: 'positive' }) }),
   ])
 
   fastify.post<{ Params: { id: string } }>('/:id/costs', auth, async (req, reply) => {
@@ -254,8 +298,8 @@ export async function eventRoutes(fastify: FastifyInstance) {
     const ev = await eventOf(req, req.params.id, 'write')
     if (ev.status !== 'open') throw new AppError('EVENT_NOT_OPEN', 'Reopen the event to change its costs', 409)
     let data: Prisma.BusinessEventCostUncheckedCreateInput
-    if (b.kind === 'manual') {
-      data = { tenantId: ev.tenantId, eventId: ev.id, kind: 'manual', description: b.description, amountCents: b.amountCents, addedById: req.staffUser!.id }
+    if (b.kind === 'manual' || b.kind === 'leftover') {
+      data = { tenantId: ev.tenantId, eventId: ev.id, kind: b.kind, description: b.description, amountCents: b.amountCents, addedById: req.staffUser!.id }
     } else {
       if (b.kind === 'purchase_order') {
         const po = await prisma.purchaseOrder.findFirst({ where: { id: b.refId, supplier: { tenantId: ev.tenantId } }, select: { id: true } })
@@ -274,7 +318,7 @@ export async function eventRoutes(fastify: FastifyInstance) {
       if ((e as { code?: string }).code === 'P2002') throw new AppError('ALREADY_ON_EVENT', 'That is already on an event', 409)
       throw e
     }
-    await audit({ category: 'accounting', action: 'event.cost_add', entity: 'BusinessEvent', entityId: ev.id, tenantId: ev.tenantId, ...who(req), after: { kind: b.kind, ...(b.kind === 'manual' ? { description: b.description, amountCents: b.amountCents } : { refId: b.refId }) } })
+    await audit({ category: 'accounting', action: 'event.cost_add', entity: 'BusinessEvent', entityId: ev.id, tenantId: ev.tenantId, ...who(req), after: { kind: b.kind, ...(b.kind === 'manual' || b.kind === 'leftover' ? { description: b.description, amountCents: b.amountCents } : { refId: b.refId }) } })
     return reply.status(201).send({ id: row.id })
   })
 

@@ -10,16 +10,17 @@ import { fmtPkrWhole, todayPktIso } from '../../../lib/money'
 import { Button, Dialog, DialogFooter, Field, Input, Textarea } from '@/components/finance/ui'
 import { MoneyInput } from '../../../components/ui/MoneyInput'
 
-interface Result { costCents: number; salesCents: number | null; profitCents: number | null; marginPct: number | null; tillSalesCents?: number; tillBills?: number; eventShifts?: number; otherSalesCents?: number | null }
+interface Result { costCents: number; salesCents: number | null; profitCents: number | null; marginPct: number | null; spentCents?: number; leftoverCents?: number; tillSalesCents?: number; tillBills?: number; eventShifts?: number; otherSalesCents?: number | null }
 interface Ev extends Result {
   id: string; name: string; venue: string | null; notes: string | null; status: 'open' | 'closed' | 'cancelled'
   startDate: string; endDate: string | null; salesNote: string | null; lineCount?: number
 }
-interface Line { id: string; kind: 'purchase_order' | 'cash_voucher' | 'manual'; label: string; detail: string | null; status: string | null; amountCents: number; counted: boolean; link: string | null; date: string | null }
-interface Detail extends Ev { lines: Line[] }
+interface Line { id: string; kind: 'purchase_order' | 'cash_voucher' | 'manual' | 'leftover'; label: string; detail: string | null; status: string | null; amountCents: number; counted: boolean; link: string | null; date: string | null }
+interface Detail extends Ev { lines: Line[]; days?: Array<{ date: string; cents: number; bills: number }> }
+interface PoItem { id: string; name: string; po: string | null; unit: string; quantity: number; rateCents: number }
 interface Cand { id: string; label: string; detail: string | null; status: string; amountCents: number; date: string | null }
 
-const KIND: Record<Line['kind'], string> = { purchase_order: 'Purchase order', cash_voucher: 'Cash voucher', manual: 'Other cost' }
+const KIND: Record<Line['kind'], string> = { purchase_order: 'Purchase order', cash_voucher: 'Cash voucher', manual: 'Other cost', leftover: 'Leftover stock' }
 const nice = (s: string | null) => (s ? s.replace(/_/g, ' ') : '')
 const dates = (e: { startDate: string; endDate: string | null }) => (e.endDate && e.endDate !== e.startDate ? `${e.startDate} to ${e.endDate}` : e.startDate)
 const Badge = ({ s }: { s: Ev['status'] }) => (
@@ -97,7 +98,7 @@ function NewEvent({ onClose, onDone }: { onClose: () => void; onDone: (id: strin
         <Field label="Event name" required><Input value={f.name} maxLength={120} autoFocus onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Karachi Eat 2027" /></Field>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Starts" required><Input type="date" value={f.startDate} onChange={(e) => setF({ ...f, startDate: e.target.value })} /></Field>
-          <Field label="Ends" hint="Leave empty for a one-day event" error={f.endDate && f.endDate < f.startDate ? 'Before the start date' : undefined}>
+          <Field label="Last day" hint="For an event of several days. Leave empty for one day" error={f.endDate && f.endDate < f.startDate ? 'Before the start date' : undefined}>
             <Input type="date" value={f.endDate} min={f.startDate} onChange={(e) => setF({ ...f, endDate: e.target.value })} />
           </Field>
         </div>
@@ -116,6 +117,7 @@ function EventDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const { data: d, isLoading, error } = useQuery<Detail>({ queryKey: ['events', id], queryFn: () => api.get(`/business-events/${id}`) })
   const [pick, setPick] = useState<'purchase_order' | 'cash_voucher' | null>(null)
   const [other, setOther] = useState(false)
+  const [leftover, setLeftover] = useState(false)
   const [closing, setClosing] = useState(false)
   const [reason, setReason] = useState<'reopen' | 'cancel' | null>(null)
   const done = () => { void qc.invalidateQueries({ queryKey: ['events', id] }); onChanged() }
@@ -127,7 +129,8 @@ function EventDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   return (
     <div className="border-t border-s-border p-4 space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Spent</p><p className="text-lg font-bold text-s-text">{fmtPkrWhole(d.costCents)}</p></div>
+        <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Cost</p><p className="text-lg font-bold text-s-text">{fmtPkrWhole(d.costCents)}</p>
+          <p className="text-xs text-s-muted break-words">Spent {fmtPkrWhole(d.spentCents ?? d.costCents)}{d.leftoverCents ? ` − leftover stock ${fmtPkrWhole(d.leftoverCents)}` : ''}</p></div>
         <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Sales (before sales tax)</p><p className="text-lg font-bold text-s-text">{d.salesCents != null ? fmtPkrWhole(d.salesCents) : '—'}</p>
           <p className="text-xs text-s-muted break-words">
             {(d.eventShifts ?? 0) > 0 ? `Till: ${fmtPkrWhole(d.tillSalesCents ?? 0)} from ${d.tillBills ?? 0} bill${d.tillBills === 1 ? '' : 's'} on ${d.eventShifts} event shift${d.eventShifts === 1 ? '' : 's'}` : 'No event shift opened on the till yet'}
@@ -135,11 +138,24 @@ function EventDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
           </p></div>
         <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Result</p><p className="text-sm"><Profit r={d} big={d.profitCents != null} /></p></div>
       </div>
+      {(d.days?.length ?? 0) > 1 && (
+        <div>
+          <p className="text-sm font-bold text-s-text mb-2">Till sales day by day</p>
+          <ul className="rounded-xl border border-s-border divide-y divide-s-border/60">
+            {d.days!.map((x) => (
+              <li key={x.date} className="px-3 py-2 flex justify-between gap-3 text-sm">
+                <span className="text-s-text">{x.date} <span className="text-xs text-s-muted">· {x.bills} bill{x.bills === 1 ? '' : 's'}</span></span>
+                <span className="font-semibold text-s-text whitespace-nowrap">{fmtPkrWhole(x.cents)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {d.notes && <p className="text-sm text-s-muted break-words">{d.notes}</p>}
       {d.salesNote && <p className="text-xs text-s-muted break-words">Sales note: {d.salesNote}</p>}
 
       <div>
-        <p className="text-sm font-bold text-s-text mb-2">What was spent</p>
+        <p className="text-sm font-bold text-s-text mb-2">What was spent, and what was left over</p>
         {d.lines.length === 0 ? (
           <p className="text-sm text-s-muted">Nothing attached yet.</p>
         ) : (
@@ -155,7 +171,7 @@ function EventDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
                   {!l.counted && <p className="text-xs text-s-amber">Not counted — this document is {nice(l.status) || 'gone'}.</p>}
                 </div>
                 <div className="flex items-center gap-3 ml-auto">
-                  <span className="text-sm font-semibold text-s-text whitespace-nowrap">{fmtPkrWhole(l.amountCents)}</span>
+                  <span className={`text-sm font-semibold whitespace-nowrap ${l.kind === 'leftover' ? 'text-success' : 'text-s-text'}`}>{l.kind === 'leftover' ? '− ' : ''}{fmtPkrWhole(l.amountCents)}</span>
                   {open && <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(l.id)} aria-label={`Take ${l.label} off this event`}
                     className="text-xs font-semibold text-s-muted hover:text-s-red [@media(pointer:coarse)]:min-h-11">Remove</button>}
                 </div>
@@ -172,6 +188,7 @@ function EventDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
           <Button size="sm" variant="secondary" onClick={() => setPick('purchase_order')}>Add purchase order</Button>
           <Button size="sm" variant="secondary" onClick={() => setPick('cash_voucher')}>Add cash voucher</Button>
           <Button size="sm" variant="secondary" onClick={() => setOther(true)}>Add other cost</Button>
+          <Button size="sm" variant="secondary" onClick={() => setLeftover(true)}>Log leftover stock</Button>
           <Button size="sm" onClick={() => setClosing(true)}>Log sales &amp; close</Button>
         </>}
         {d.status === 'closed' && <Button size="sm" variant="secondary" onClick={() => setReason('reopen')}>Reopen to change</Button>}
@@ -181,6 +198,7 @@ function EventDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
 
       {pick && <PickDoc eventId={id} kind={pick} onClose={() => setPick(null)} onDone={done} />}
       {other && <OtherCost eventId={id} onClose={() => setOther(false)} onDone={() => { setOther(false); done() }} />}
+      {leftover && <LeftoverStock eventId={id} onClose={() => setLeftover(false)} onDone={() => { setLeftover(false); done() }} />}
       {closing && <CloseEvent d={d} onClose={() => setClosing(false)} onDone={() => { setClosing(false); done() }} />}
       {reason && <ReasonBox eventId={id} action={reason} onClose={() => setReason(null)} onDone={() => { setReason(null); done() }} />}
     </div>
@@ -245,6 +263,59 @@ function OtherCost({ eventId, onClose, onDone }: { eventId: string; onClose: () 
   )
 }
 
+/** Stock left over at the end of the event (owner, 2026-12-11): what is left × the rate paid comes off the event's cost. */
+function LeftoverStock({ eventId, onClose, onDone }: { eventId: string; onClose: () => void; onDone: () => void }) {
+  const { data: items = [], isLoading } = useQuery<PoItem[]>({ queryKey: ['events', eventId, 'po-items'], queryFn: () => api.get(`/business-events/${eventId}/po-items`) })
+  const [left, setLeft] = useState<Record<string, string>>({})
+  const [description, setDescription] = useState('')
+  const [cents, setCents] = useState(0)
+  const rows = items.map((it) => {
+    const q = Math.min(Math.max(Number(left[it.id]) || 0, 0), it.quantity)
+    return { it, q, value: Math.round(q * it.rateCents) }
+  }).filter((r) => r.q > 0 && r.value > 0)
+  const typedOk = description.trim().length >= 2 && cents > 0
+  const total = rows.reduce((t, r) => t + r.value, 0) + (typedOk ? cents : 0)
+  const save = useMutation({
+    mutationFn: async () => {
+      for (const r of rows) await api.post(`/business-events/${eventId}/costs`, { kind: 'leftover', description: `${r.it.name} — ${r.q} ${r.it.unit} left`.slice(0, 200), amountCents: r.value })
+      if (typedOk) await api.post(`/business-events/${eventId}/costs`, { kind: 'leftover', description: description.trim(), amountCents: cents })
+    },
+    onSuccess: onDone,
+  })
+  const ok = total > 0
+  return (
+    <Dialog title="Log leftover stock" onClose={onClose} dirty={ok}>
+      <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (ok && !save.isPending) save.mutate() }}>
+        <p className="text-sm text-s-muted">What was bought for the event and is still unused. Its value comes off the event&apos;s cost. This is a note on the event only — it does not move stock or touch the books.</p>
+        {isLoading && <p className="text-sm text-s-muted">Loading what was bought…</p>}
+        {!isLoading && items.length === 0 && <p className="text-sm text-s-muted">No purchase order is on this event yet — type the leftover below.</p>}
+        {items.length > 0 && (
+          <ul className="rounded-xl border border-s-border divide-y divide-s-border/60 max-h-72 overflow-y-auto">
+            {items.map((it) => (
+              <li key={it.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 text-sm">
+                  <p className="font-semibold text-s-text break-words">{it.name}</p>
+                  <p className="text-xs text-s-muted break-words">Bought {it.quantity} {it.unit} at {fmtPkrWhole(it.rateCents)} / {it.unit}{it.po ? ` · ${it.po}` : ''}</p>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-s-muted ml-auto">Left
+                  <Input type="number" inputMode="decimal" min={0} max={it.quantity} step="any" value={left[it.id] ?? ''} aria-label={`${it.name} left over, in ${it.unit}`}
+                    onChange={(e) => setLeft({ ...left, [it.id]: e.target.value })} className="w-24" />
+                  <span>{it.unit}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Field label="Anything else left over" hint="Optional — something not on a purchase order."><Input value={description} maxLength={200} placeholder="e.g. 3 gas cylinders, half full" onChange={(e) => setDescription(e.target.value)} /></Field>
+        {description.trim().length >= 2 && <Field label="Its value (PKR)"><MoneyInput value={cents} onChange={setCents} ariaLabel="Value of the other leftover" className="s-input" /></Field>}
+        <p className="text-sm font-semibold text-s-text" aria-live="polite">Leftover stock in total: {fmtPkrWhole(total)}</p>
+        {save.isError && <p role="alert" className="text-sm font-semibold text-s-red break-words">{(save.error as Error).message}</p>}
+        <DialogFooter onCancel={onClose}><Button type="submit" disabled={!ok || save.isPending}>{save.isPending ? 'Saving…' : 'Save leftover stock'}</Button></DialogFooter>
+      </form>
+    </Dialog>
+  )
+}
+
 function CloseEvent({ d, onClose, onDone }: { d: Detail; onClose: () => void; onDone: () => void }) {
   const [cents, setCents] = useState(d.otherSalesCents ?? 0)
   const till = d.tillSalesCents ?? 0
@@ -261,7 +332,7 @@ function CloseEvent({ d, onClose, onDone }: { d: Detail; onClose: () => void; on
         <div className="rounded-xl border border-s-border p-3 text-sm space-y-1" aria-live="polite">
           <div className="flex justify-between gap-3"><span className="text-s-muted">Till sales (event shifts)</span><span className="font-semibold text-s-text">{fmtPkrWhole(till)}</span></div>
           <div className="flex justify-between gap-3"><span className="text-s-muted">Other sales</span><span className="font-semibold text-s-text">{fmtPkrWhole(cents)}</span></div>
-          <div className="flex justify-between gap-3"><span className="text-s-muted">Spent</span><span className="font-semibold text-s-text">{fmtPkrWhole(d.costCents)}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-s-muted">Cost (spent − leftover stock)</span><span className="font-semibold text-s-text">{fmtPkrWhole(d.costCents)}</span></div>
           <div className="flex justify-between gap-3 border-t border-s-border pt-1"><span className="font-bold text-s-text">{profit >= 0 ? 'Profit' : 'Loss'}</span><span className={`font-bold ${profit >= 0 ? 'text-success' : 'text-s-red'}`}>{fmtPkrWhole(Math.abs(profit))}</span></div>
         </div>
         {save.isError && <p role="alert" className="text-sm font-semibold text-s-red break-words">{(save.error as Error).message}</p>}

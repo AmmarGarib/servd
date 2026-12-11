@@ -4440,3 +4440,12 @@ shipping.
   (`tillSalesOf`, read live); the figure typed at close is now the sales NOT rung on an event shift (default 0) and is
   ADDED (`tillSalesCents`, `tillBills`, `eventShifts`, `otherSalesCents`, `salesCents` = both). Still a label + report:
   nothing posts. Migration `20261211100000_event_shifts_po_purpose`. Tests: `tests/businessEvents.test.ts`.
+- **Events: leftover stock and several days (owner, 2026-12-11: "end of event left over stock needs to be loggable so we
+  can get basic p&l of event. and option for multi-day events").** Cost line kind `leftover` (`POST
+  /business-events/:id/costs {kind:'leftover', description, amountCents}`): its value comes OFF the cost —
+  `spentCents`, `leftoverCents`, `costCents` = spent − leftover. `GET /business-events/:id/po-items` lists what the
+  event's POs bought (name, quantity and rate in the unit ordered) so the screen values what is left at the rate paid.
+  A NOTE on the event only: it moves no stock and posts nothing (the goods are already in stock through their GRN).
+  Several days: an event has a first and last day, takes any number of event shifts, and its detail returns `days`
+  (till sales per Karachi day, `tillDaysOf`). Admin: "Log leftover stock" and "Till sales day by day" on
+  `/finance/events`. Tests: `tests/businessEvents.test.ts`.

@@ -181,6 +181,17 @@ describe('event shifts on the till and "what is this PO for" (owner, 2026-12-11)
     expect(e.statusCode, e.body).toBe(200)
     expect((await eventsOfPos([poId])).has(poId)).toBe(false)
     expect((await call(finA, 'GET', `/${ev}`)).json().costCents).toBe(0)
+    // Leftover stock at the end comes OFF the cost; the PO's lines are listed to value it.
+    await raw(ceoA, 'POST', '/procurement/purchase-orders', { ...body, purpose: 'event', forDate: '2026-12-20', eventId: ev })
+    const items = (await call(finA, 'GET', `/${ev}/po-items`)).json() as Array<{ name: string; rateCents: number; quantity: number }>
+    expect(items[0]).toMatchObject({ name: 'EVT flour', rateCents: 50_000, quantity: 2 })
+    expect((await call(ceoB, 'GET', `/${ev}/po-items`)).statusCode).toBe(404)
+    expect((await call(finA, 'POST', `/${ev}/costs`, { kind: 'leftover', description: 'EVT flour — 1 kg left', amountCents: 50_000 })).statusCode).toBe(201)
+    const withLeft = (await call(finA, 'GET', `/${ev}`)).json()
+    expect(withLeft).toMatchObject({ spentCents: 100_000, leftoverCents: 50_000, costCents: 50_000 })
+    // Day by day, for a multi-day event: both test bills were rung today.
+    expect(withLeft.days).toHaveLength(1)
+    expect(withLeft.days[0]).toMatchObject({ cents: 150_000, bills: 2 })
     // A PO with no purpose sent (older callers) is saved as before.
     expect((await raw(ceoA, 'POST', '/procurement/purchase-orders', body)).statusCode).toBe(201)
   })
