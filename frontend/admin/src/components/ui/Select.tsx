@@ -314,7 +314,7 @@ function SearchSelect({
                 onClick={() => choose(o)}
                 className={`flex items-center gap-2 px-3 py-2 text-sm ${i === active && !o.disabled && dark ? 'bg-kds-border' : ''} ${o.disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'} ${o.group ? 'pl-5' : ''}`}
                 style={{ background: i === active && !o.disabled ? (dark ? undefined : 'var(--elevated)') : undefined }}>
-                <span className="flex-1 min-w-0 truncate" style={sel ? { fontWeight: 600, color: 'var(--erp-primary-ink)' } : undefined}>{o.label || ' '}</span>
+                <span className="flex-1 min-w-0 break-words" title={o.label || undefined} style={sel ? { fontWeight: 600, color: 'var(--erp-primary-ink)' } : undefined}>{o.label || ' '}</span>
                 {sel && (
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden className="shrink-0" style={{ color: dark ? 'var(--erp-primary)' : 'var(--erp-success)' }}>
                     <path d="M2.5 6.2l2.3 2.3 4.7-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -334,7 +334,7 @@ function SearchSelect({
   const triggerStyle: CSSProperties = { backgroundImage: 'none', ...style, display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left' }
   return (
     <>
-      <button {...passThrough} ref={triggerRef} type="button" id={id} title={title} disabled={disabled} autoFocus={autoFocus}
+      <button {...passThrough} ref={triggerRef} type="button" id={id} title={title ?? (picked?.label || undefined)} disabled={disabled} autoFocus={autoFocus}
         role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} aria-label={ariaLabel} aria-labelledby={ariaLabelledBy}
         onClick={(e) => { passThrough.onClick?.(e); if (!e.defaultPrevented) (open ? close() : openList()) }}
         onKeyDown={onTriggerKey}
