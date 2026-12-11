@@ -430,3 +430,46 @@ describe('who and where', () => {
     expect(r.json().error.code).toBe('SOURCE_REVERSED')
   })
 })
+
+describe('a settlement through an account raised for an old split amount is replaced in one step (owner, 2026-12-10)', () => {
+  it('lists it against the split, flags the difference, and the CEO replaces it; both books still agree', async () => {
+    const entryId = await expenseEntry()
+    const first = await call(fin, 'POST', '/splits', { sourceEntryId: entryId, mode: 'amount', shares: [{ tenantId: B, amountCents: 50_000 }], memo: 'First go' })
+    expect(first.statusCode, first.body).toBe(201)
+    // B owes A 50,000; the CEO moves it onto an account in each company (no money moved).
+    const st = await call(ceo, 'POST', '/transfers', { kind: 'settlement', debtorTenantId: B, creditorTenantId: A, entryDate: daysAgo(1), memo: 'B takes its share on', method: 'account', debtorAccountCode: '2020', creditorAccountCode: '2020', amountCents: 50_000, postNow: true })
+    expect(st.statusCode, st.body).toBe(201)
+    const oldId = st.json().id as string
+    // The split is redone for another amount: the settlement still carries the old one.
+    expect((await call(fin, 'POST', `/splits/${first.json().id}/reverse`, { reason: 'Wrong share used' })).statusCode).toBe(200)
+    const second = await call(fin, 'POST', '/splits', { sourceEntryId: entryId, mode: 'amount', shares: [{ tenantId: B, amountCents: 30_000 }], memo: 'Second go' })
+    expect(second.statusCode, second.body).toBe(201)
+    const seen = await call(fin, 'GET', `/splits/${second.json().id}/settlements`)
+    expect(seen.statusCode, seen.body).toBe(200)
+    const share = seen.json().shares[0]
+    expect(share).toMatchObject({ tenantId: B, shareCents: 30_000, canReplace: false })
+    expect(share.settlements.find((x: { id: string }) => x.id === oldId)).toMatchObject({ amountCents: 50_000, differs: true, status: 'posted' })
+    expect((await call(ceo, 'GET', `/splits/${second.json().id}/settlements`)).json().shares[0].canReplace).toBe(true)
+    // Another company never sees it; finance and a manager never replace; the same amount is nothing to change.
+    expect((await call(ceoD, 'GET', `/splits/${second.json().id}/settlements`)).statusCode).toBe(404)
+    expect((await call(ceoD, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'Not my company at all' })).statusCode).toBe(404)
+    expect((await call(fin, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'Finance tries the door' })).statusCode).toBe(403)
+    expect((await call(ceo, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 50_000, reason: 'Same amount again' })).json().error.code).toBe('NOTHING_TO_CHANGE')
+    expect((await call(ceo, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'short' })).statusCode).toBe(400)
+    const before = { a: await balances(A), b: await balances(B) }
+    const r = await call(ceo, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'Split redone for 30,000' })
+    expect(r.statusCode, r.body).toBe(201)
+    expect(r.json().reversed.status).toBe('reversed')
+    expect(r.json().posted).toMatchObject({ amountCents: 30_000, status: 'posted' })
+    // 20,000 of payable went back from B to A; every book still balances.
+    const a = await balances(A); const b = await balances(B)
+    expect((b.get('2020') ?? 0) - (before.b.get('2020') ?? 0)).toBe(20_000)
+    expect((a.get('2020') ?? 0) - (before.a.get('2020') ?? 0)).toBe(-20_000)
+    for (const t of [A, B]) expect(sum(await balances(t))).toBe(0)
+    const after = (await call(ceo, 'GET', `/splits/${second.json().id}/settlements`)).json().shares[0].settlements
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({ amountCents: 30_000, differs: false })
+    // A replaced one cannot be replaced again; an ordinary charge is not an account settlement.
+    expect((await call(ceo, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 10_000, reason: 'Already replaced one' })).json().error.code).toBe('NOT_POSTED')
+  })
+})

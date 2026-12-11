@@ -57,6 +57,9 @@ import { requireAuth, FINANCIALS_VIEWERS, ADMIN_ONLY } from '../auth/middleware.
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js'
 import { resolveTenantScope, activeTenantId } from '../../lib/tenantScope.js'
 import { assertBothSidesOwned, assertPairPreparer, isMemberOfBoth } from '../../lib/companyPairs.js'
+import { toCents } from '../../lib/money.js'
+import { fmtPktDate } from '../accounting/dates.js'
+import { ACCOUNT_SETTLEMENT } from './service.js'
 import { reachMapOf } from '../../lib/headOffice.js'
 import { approvalInputOf, approvalSubject, assertCanApprove, auditApproval, canApprove, type ApprovalGrant } from '../../lib/approvalRights.js'
 import { audit } from '../../lib/audit.js'
@@ -682,6 +685,71 @@ export async function intercompanyRoutes(fastify: FastifyInstance) {
     const row = await serviceClient.costSplit.findFirst({ where: { id: req.params.id, AND: [await splitScope(req)] }, include: splitInclude })
     if (!row) throw new NotFoundError('Cost split', req.params.id)
     return (await presentSplits([row as SplitRow], actorOf(req)))[0]
+  })
+
+  // Settlements "through an account" that sit against a split's shares (owner, 2026-12-11: "I updated the split but
+  // it's not updated in wages payable and due to flipd accounts" → "Yes build it"). A split moves the COST; moving the
+  // payable was a separate settlement, raised for the OLD share. Listed per receiving company with what the share is
+  // now, so a stale one is seen and replaced in one step (below). Read only; the split's own scope.
+  fastify.get<{ Params: { id: string } }>('/splits/:id/settlements', { preHandler: requireAuth(...FINANCIALS_VIEWERS) }, async (req) => {
+    const split = await serviceClient.costSplit.findFirst({ where: { id: req.params.id, AND: [await splitScope(req)] }, include: { shares: true } })
+    if (!split) throw new NotFoundError('Cost split', req.params.id)
+    const names = await companyNames([split.tenantId, ...split.shares.map((x) => x.tenantId)])
+    const members = new Set(req.staffUser!.memberTenantIds ?? [])
+    const out = []
+    for (const sh of split.shares) {
+      const rows = await serviceClient.intercompanyTransfer.findMany({
+        where: { OR: [{ tenantId: sh.tenantId, counterpartyTenantId: split.tenantId }, { tenantId: split.tenantId, counterpartyTenantId: sh.tenantId }], kind: 'settlement', method: ACCOUNT_SETTLEMENT, status: { in: ['posted', 'submitted'] } },
+        orderBy: { entryDate: 'desc' }, take: 10,
+      })
+      const shareCents = split.status === 'posted' ? toCents(sh.amountCents) : 0
+      out.push({
+        tenantId: sh.tenantId, companyName: names.get(sh.tenantId) ?? '?', shareCents,
+        // Only the CEO, a member of both companies, replaces one (the reversal is the CEO's).
+        canReplace: isCeo(req.staffUser!.role) && members.has(sh.tenantId) && members.has(split.tenantId),
+        settlements: rows.map((t) => ({
+          id: t.id, amountCents: toCents(t.amountCents), entryDate: fmtPktDate(t.entryDate), memo: t.memo, status: t.status,
+          debtorAccountCode: t.debtorAccountCode, creditorAccountCode: t.creditorAccountCode,
+          differs: toCents(t.amountCents) !== shareCents,
+        })),
+      })
+    }
+    return { splitId: split.id, splitStatus: split.status, sourceCompanyName: names.get(split.tenantId) ?? '?', shares: out }
+  })
+
+  // Replace a posted settlement "through an account" with the same one for another amount — ONE step for the CEO:
+  // the old one is reversed in both books (the engine's own reversal), then the same settlement (companies, accounts,
+  // memo, date) is posted for `amountCents`. Each half is the existing engine; if the new one is refused after the
+  // reversal the answer says so (409 OLD_REVERSED_NEW_FAILED) and nothing is left half-booked.
+  fastify.post<{ Params: { id: string } }>('/transfers/:id/replace-amount', { preHandler: requireAuth(...ADMIN_ONLY) }, async (req, reply) => {
+    const body = z.object({ amountCents: z.number().int().positive(), reason: z.string().trim().min(10).max(500) }).parse(req.body ?? {})
+    const old = await transferInWriteScope(req, req.params.id)
+    if (!isMemberOfBoth(req.staffUser!, old.tenantId, old.counterpartyTenantId)) {
+      throw new AppError('NOT_IN_BOTH_COMPANIES', 'Only someone who belongs to both companies can replace this settlement', 403)
+    }
+    if (old.kind !== 'settlement' || old.method !== ACCOUNT_SETTLEMENT) {
+      throw new AppError('NOT_AN_ACCOUNT_SETTLEMENT', 'Only a settlement through an account (no money moved) is replaced here', 422)
+    }
+    if (old.status !== 'posted') {
+      throw new AppError('NOT_POSTED', `This settlement is ${old.status} — ${old.status === 'submitted' ? 'reject it and raise it again for the right amount' : 'there is nothing to replace'}`, 409)
+    }
+    if (toCents(old.amountCents) === body.amountCents) throw new AppError('NOTHING_TO_CHANGE', 'The settlement is already for this amount', 422)
+    const reversed = await reverseTransfer(actorOf(req), old.id, body.reason)
+    const [oldView] = await presentTransfers([reversed], actorOf(req))
+    await auditBoth(req, [old.tenantId, old.counterpartyTenantId], 'intercompany.transfer.reverse', 'IntercompanyTransfer', old.id, oldView, { reason: body.reason, replacedWithCents: body.amountCents })
+    let row: TransferRow
+    try {
+      row = await createTransfer(actorOf(req), {
+        kind: 'settlement', debtorTenantId: old.tenantId, creditorTenantId: old.counterpartyTenantId, amountCents: body.amountCents,
+        entryDate: fmtPktDate(old.entryDate), memo: old.memo, method: ACCOUNT_SETTLEMENT,
+        debtorAccountCode: old.debtorAccountCode, creditorAccountCode: old.creditorAccountCode, bankReference: old.bankReference,
+      }, { postNow: true })
+    } catch (e) {
+      throw new AppError('OLD_REVERSED_NEW_FAILED', `The old settlement was reversed, but the new one was refused: ${e instanceof Error ? e.message : 'unknown reason'}. Raise it by hand under Inter-company → New transfer.`, 409)
+    }
+    const [view] = await presentTransfers([row], actorOf(req))
+    await auditBoth(req, [row.tenantId, row.counterpartyTenantId], 'intercompany.transfer.post', 'IntercompanyTransfer', row.id, view, { replaces: old.id, reason: body.reason })
+    return reply.status(201).send({ reversed: oldView, posted: view })
   })
 
   fastify.post('/splits', { preHandler: requireAuth(...(COST_SPLITTERS as unknown as UserRole[])) }, async (req, reply) => {

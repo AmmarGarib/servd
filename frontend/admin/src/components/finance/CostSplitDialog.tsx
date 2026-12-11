@@ -12,6 +12,7 @@ import { fmtPkr, todayPktIso } from '../../lib/money'
 import { MoneyInput } from '../ui/MoneyInput'
 import { NumberField } from '../ui/NumberField'
 import { Button, CheckLabel, Dialog, DialogFooter, ErrorBanner, Field, Input } from './ui'
+import { SplitSettlements, useSplitSettlements } from './SplitSettlements'
 
 export interface SplitShare {
   id: string; tenantId: string; companyName: string; percent: number | null; amountCents: number
@@ -257,6 +258,8 @@ function SplitDetail({ split, tenantId, onChanged, onClose, justPosted }: {
     onError: (x: Error) => setErr(x.message),
   })
   const s = live
+  const settlements = useSplitSettlements(s.id)
+  const hasSettlements = (settlements.data?.shares ?? []).some((x) => x.settlements.length > 0)
   return (
     <div className="space-y-4">
       {justPosted && <p role="status" className="text-sm text-success font-semibold">Split posted.</p>}
@@ -293,6 +296,8 @@ function SplitDetail({ split, tenantId, onChanged, onClose, justPosted }: {
         </li>
       </ul>
 
+      <SplitSettlements splitId={s.id} onChanged={onChanged} />
+
       {err && <ErrorBanner message={err} />}
       {reversing ? (
         <div className="space-y-2 rounded-lg border border-s-border p-3">
@@ -300,6 +305,7 @@ function SplitDetail({ split, tenantId, onChanged, onClose, justPosted }: {
             <Input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
           </Field>
           <p className="text-xs text-s-muted">The charges to the other companies are cancelled and the cost goes back to {s.companyName}.</p>
+          {hasSettlements && <p className="text-xs font-semibold" style={{ color: 'var(--erp-warning)' }}>A settlement through an account was raised between these companies. Reversing the split does not change it — after you split again, replace it from this screen.</p>}
           <div className="flex flex-wrap gap-2">
             <Button variant="danger" disabled={reason.trim().length < 10 || reverse.isPending} onClick={() => { setErr(''); reverse.mutate() }}>
               {reverse.isPending ? 'Reversing…' : 'Yes, reverse this split'}

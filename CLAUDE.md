@@ -4414,3 +4414,14 @@ shipping.
   the receipt may put a line on 1345 (`assertReceiptExpenseAccountTx {assetHolding}`); finance moving it to an expense
   account clears the asset mark. Smallwares (pooled) still go through Quick buy. Tests: `tests/poApprovalChain.test.ts`.
   Known: `tests/fixedAssetExisting.test.ts` has 2 date-dependent failures that predate this.
+- **A split's stale settlement is replaced in one step (owner, 2026-12-10: "I updated the split but it's not updated in
+  wages payable and due to flipd accounts" → "Yes build it").** A cost split moves the COST only; a payable (2020) moved
+  to the other company by a settlement "through an account" keeps its own amount when the split is reversed and redone.
+  `GET /accounting/intercompany/splits/:id/settlements` (ledger readers, the split's scope) lists the posted / waiting
+  account settlements between the split's companies per share, `differs` when the amount is not the share now. `POST
+  /accounting/intercompany/transfers/:id/replace-amount {amountCents, reason ≥10}` (CEO only, a member of both companies
+  — 403 `NOT_IN_BOTH_COMPANIES`; another company 404): the engine's own reversal, then the SAME settlement (companies,
+  accounts, memo, date) posted for the new amount; 422 `NOT_AN_ACCOUNT_SETTLEMENT` / `NOTHING_TO_CHANGE`, 409
+  `NOT_POSTED`, 409 `OLD_REVERSED_NEW_FAILED` when the new one is refused after the reversal. No new store. Admin:
+  `components/finance/SplitSettlements.tsx` on the split dialog (block + "Reverse and raise again for PKR X"; the
+  Reverse split panel warns). Tests: `tests/costSplit.test.ts`.
