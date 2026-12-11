@@ -65,8 +65,8 @@ export function sourceLabel(m: Pick<Movement, 'type' | 'source' | 'accountCode' 
     return null
   }
   const words: Record<string, string> = {
-    garibsons: 'Garibsons cashier (2210)', safe: 'Safe (1010)', bank: 'Bank', till: 'Till drawer (1015)',
-    cash_request: 'Change returned (1355)', opening: 'Safe (1010)',
+    garibsons: 'Garibsons cashier (2210)', safe: 'Cash on hand (1010)', bank: 'Bank', till: 'Till drawer (1015)',
+    cash_request: 'Change returned (1355)', opening: 'Cash on hand (1010)',
   }
   const w = m.source ? words[m.source] ?? m.source : null
   if (m.source === 'bank' && m.accountCode) return `Bank (${m.accountCode})`

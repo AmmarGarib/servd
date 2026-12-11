@@ -43,7 +43,7 @@ export function ReturnModal({ box, onClose, onSaved }: { box: Box; onClose: () =
     <Field label="To *">
       <Choice<Destination> value={destination} onChange={setDestination} options={[
         { value: 'garibsons', label: 'Garibsons cashier' },
-        { value: 'safe', label: 'Safe' },
+        { value: 'safe', label: 'Cash on hand (1010)' },
         { value: 'bank', label: 'Bank account' },
       ]} />
     </Field>

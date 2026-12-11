@@ -51,7 +51,7 @@ export function SourcePicker({ value, onChange, tenantId, boxId, allowTill }: {
   return <div className="space-y-2">
     <Choice<TopupSource> value={value.source} onChange={(source) => onChange({ ...value, source })} options={[
       { value: 'garibsons', label: 'Garibsons cashier' },
-      { value: 'safe', label: 'Safe' },
+      { value: 'safe', label: 'Cash on hand (1010)' },
       { value: 'bank', label: 'Bank account' },
       { value: 'till', label: 'Till drawer', disabled: !allowTill || !boxId },
     ]} />
