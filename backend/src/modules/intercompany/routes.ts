@@ -57,7 +57,7 @@ import { requireAuth, FINANCIALS_VIEWERS, ADMIN_ONLY } from '../auth/middleware.
 import { AppError, ForbiddenError, NotFoundError } from '../../lib/errors.js'
 import { resolveTenantScope, activeTenantId } from '../../lib/tenantScope.js'
 import { assertBothSidesOwned, assertPairPreparer, isMemberOfBoth } from '../../lib/companyPairs.js'
-import { toCents } from '../../lib/money.js'
+import { fmtPkrCents, toCents } from '../../lib/money.js'
 import { fmtPktDate } from '../accounting/dates.js'
 import { ACCOUNT_SETTLEMENT } from './service.js'
 import { reachMapOf } from '../../lib/headOffice.js'
@@ -705,8 +705,8 @@ export async function intercompanyRoutes(fastify: FastifyInstance) {
       const shareCents = split.status === 'posted' ? toCents(sh.amountCents) : 0
       out.push({
         tenantId: sh.tenantId, companyName: names.get(sh.tenantId) ?? '?', shareCents,
-        // Only the CEO, a member of both companies, replaces one (the reversal is the CEO's).
-        canReplace: isCeo(req.staffUser!.role) && members.has(sh.tenantId) && members.has(split.tenantId),
+        // The CEO or finance (owner, 2026-12-11: "Let the finance fix also"), a member of both companies.
+        canReplace: (COST_SPLITTERS as readonly string[]).includes(req.staffUser!.role) && members.has(sh.tenantId) && members.has(split.tenantId),
         settlements: rows.map((t) => ({
           id: t.id, amountCents: toCents(t.amountCents), entryDate: fmtPktDate(t.entryDate), memo: t.memo, status: t.status,
           debtorAccountCode: t.debtorAccountCode, creditorAccountCode: t.creditorAccountCode,
@@ -721,7 +721,7 @@ export async function intercompanyRoutes(fastify: FastifyInstance) {
   // the old one is reversed in both books (the engine's own reversal), then the same settlement (companies, accounts,
   // memo, date) is posted for `amountCents`. Each half is the existing engine; if the new one is refused after the
   // reversal the answer says so (409 OLD_REVERSED_NEW_FAILED) and nothing is left half-booked.
-  fastify.post<{ Params: { id: string } }>('/transfers/:id/replace-amount', { preHandler: requireAuth(...ADMIN_ONLY) }, async (req, reply) => {
+  fastify.post<{ Params: { id: string } }>('/transfers/:id/replace-amount', { preHandler: requireAuth(...(COST_SPLITTERS as unknown as UserRole[])) }, async (req, reply) => {
     const body = z.object({ amountCents: z.number().int().positive(), reason: z.string().trim().min(10).max(500) }).parse(req.body ?? {})
     const old = await transferInWriteScope(req, req.params.id)
     if (!isMemberOfBoth(req.staffUser!, old.tenantId, old.counterpartyTenantId)) {
@@ -749,6 +749,23 @@ export async function intercompanyRoutes(fastify: FastifyInstance) {
     }
     const [view] = await presentTransfers([row], actorOf(req))
     await auditBoth(req, [row.tenantId, row.counterpartyTenantId], 'intercompany.transfer.post', 'IntercompanyTransfer', row.id, view, { replaces: old.id, reason: body.reason })
+    // Finance does it at once; each company's CEO(s) are told on the bell.
+    if (!isCeo(req.staffUser!.role)) {
+      const actorId = req.staffUser!.id; const who = req.staffUser!.name ?? 'Finance'
+      const pair = [row.tenantId, row.counterpartyTenantId]
+      queueStaffNotify(async () => {
+        const names = await companyNames(pair)
+        const rows = []
+        for (const tenantId of pair) for (const userId of await ceoIdsOf(tenantId)) rows.push({
+          userId, tenantId, kind: 'intercompany.settlement_replaced' as const, severity: 'info' as const,
+          title: `Settlement replaced: ${pair.map((t) => names.get(t) ?? '?').join(' / ')}`.slice(0, 140),
+          body: `${who} reversed a settlement through an account of ${fmtPkrCents(toCents(old.amountCents))} and raised it again for ${fmtPkrCents(body.amountCents)}. Reason: ${body.reason}`.slice(0, 500),
+          link: '/accounting/intercompany', entityType: 'IntercompanyTransfer', entityId: row.id, actorId,
+          dedupeKey: `intercompany.settlement_replaced:${row.id}:${tenantId}`,
+        })
+        await notifyStaffMany(rows)
+      })
+    }
     return reply.status(201).send({ reversed: oldView, posted: view })
   })
 

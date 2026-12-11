@@ -62,7 +62,7 @@ export function SplitSettlements({ splitId, onChanged }: { splitId: string; onCh
               {canFix && open !== t.id && (
                 sh.canReplace
                   ? <Button variant="secondary" className="mt-2" onClick={() => { setErr(''); setDone(''); setOpen(t.id) }}>Reverse and raise again for {fmtPkr(sh.shareCents)}</Button>
-                  : <p className="text-xs text-s-muted mt-1">The CEO can reverse it and raise it again for {fmtPkr(sh.shareCents)} from this screen.</p>
+                  : <p className="text-xs text-s-muted mt-1">The CEO or finance (a member of both companies) can reverse it and raise it again for {fmtPkr(sh.shareCents)} from this screen.</p>
               )}
               {open === t.id && (
                 <div className="mt-2 space-y-2">

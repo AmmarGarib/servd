@@ -4419,7 +4419,7 @@ shipping.
   to the other company by a settlement "through an account" keeps its own amount when the split is reversed and redone.
   `GET /accounting/intercompany/splits/:id/settlements` (ledger readers, the split's scope) lists the posted / waiting
   account settlements between the split's companies per share, `differs` when the amount is not the share now. `POST
-  /accounting/intercompany/transfers/:id/replace-amount {amountCents, reason ≥10}` (CEO only, a member of both companies
+  /accounting/intercompany/transfers/:id/replace-amount {amountCents, reason ≥10}` (the CEO, or finance holding `accounting` at once with a bell to each company's CEO — owner, 2026-12-11: "Let the finance fix also"; a member of both companies
   — 403 `NOT_IN_BOTH_COMPANIES`; another company 404): the engine's own reversal, then the SAME settlement (companies,
   accounts, memo, date) posted for the new amount; 422 `NOT_AN_ACCOUNT_SETTLEMENT` / `NOTHING_TO_CHANGE`, 409
   `NOT_POSTED`, 409 `OLD_REVERSED_NEW_FAILED` when the new one is refused after the reversal. No new store. Admin:

@@ -447,17 +447,17 @@ describe('a settlement through an account raised for an old split amount is repl
     const seen = await call(fin, 'GET', `/splits/${second.json().id}/settlements`)
     expect(seen.statusCode, seen.body).toBe(200)
     const share = seen.json().shares[0]
-    expect(share).toMatchObject({ tenantId: B, shareCents: 30_000, canReplace: false })
+    expect(share).toMatchObject({ tenantId: B, shareCents: 30_000, canReplace: true })
     expect(share.settlements.find((x: { id: string }) => x.id === oldId)).toMatchObject({ amountCents: 50_000, differs: true, status: 'posted' })
     expect((await call(ceo, 'GET', `/splits/${second.json().id}/settlements`)).json().shares[0].canReplace).toBe(true)
     // Another company never sees it; finance and a manager never replace; the same amount is nothing to change.
     expect((await call(ceoD, 'GET', `/splits/${second.json().id}/settlements`)).statusCode).toBe(404)
     expect((await call(ceoD, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'Not my company at all' })).statusCode).toBe(404)
-    expect((await call(fin, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'Finance tries the door' })).statusCode).toBe(403)
+    expect((await call(mgr, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'A manager tries the door' })).statusCode).toBe(403)
     expect((await call(ceo, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 50_000, reason: 'Same amount again' })).json().error.code).toBe('NOTHING_TO_CHANGE')
     expect((await call(ceo, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'short' })).statusCode).toBe(400)
     const before = { a: await balances(A), b: await balances(B) }
-    const r = await call(ceo, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'Split redone for 30,000' })
+    const r = await call(fin, 'POST', `/transfers/${oldId}/replace-amount`, { amountCents: 30_000, reason: 'Split redone for 30,000' })
     expect(r.statusCode, r.body).toBe(201)
     expect(r.json().reversed.status).toBe('reversed')
     expect(r.json().posted).toMatchObject({ amountCents: 30_000, status: 'posted' })
