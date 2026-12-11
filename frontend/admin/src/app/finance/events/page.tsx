@@ -10,7 +10,7 @@ import { fmtPkrWhole, todayPktIso } from '../../../lib/money'
 import { Button, Dialog, DialogFooter, Field, Input, Textarea } from '@/components/finance/ui'
 import { MoneyInput } from '../../../components/ui/MoneyInput'
 
-interface Result { costCents: number; salesCents: number | null; profitCents: number | null; marginPct: number | null }
+interface Result { costCents: number; salesCents: number | null; profitCents: number | null; marginPct: number | null; tillSalesCents?: number; tillBills?: number; eventShifts?: number; otherSalesCents?: number | null }
 interface Ev extends Result {
   id: string; name: string; venue: string | null; notes: string | null; status: 'open' | 'closed' | 'cancelled'
   startDate: string; endDate: string | null; salesNote: string | null; lineCount?: number
@@ -46,9 +46,9 @@ export default function EventsPage() {
     <div className="min-h-screen bg-s-bg">
       <header className="sticky top-0 z-10 bg-s-bg/80 backdrop-blur border-b border-s-border px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-success">Finance</p>
+          <p className="text-xs font-semibold text-success">Events</p>
           <h1 className="text-xl font-bold text-s-text">Events</h1>
-          <p className="text-xs text-s-muted">What each event cost, what it sold, and whether it made money.</p>
+          <p className="text-xs text-s-muted">Purchases tagged to an event, the sales rung on its till shifts, and whether it made money.</p>
         </div>
         <Button onClick={() => setCreating(true)}>New event</Button>
       </header>
@@ -128,7 +128,11 @@ function EventDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
     <div className="border-t border-s-border p-4 space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Spent</p><p className="text-lg font-bold text-s-text">{fmtPkrWhole(d.costCents)}</p></div>
-        <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Sales (before sales tax)</p><p className="text-lg font-bold text-s-text">{d.salesCents != null ? fmtPkrWhole(d.salesCents) : '—'}</p></div>
+        <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Sales (before sales tax)</p><p className="text-lg font-bold text-s-text">{d.salesCents != null ? fmtPkrWhole(d.salesCents) : '—'}</p>
+          <p className="text-xs text-s-muted break-words">
+            {(d.eventShifts ?? 0) > 0 ? `Till: ${fmtPkrWhole(d.tillSalesCents ?? 0)} from ${d.tillBills ?? 0} bill${d.tillBills === 1 ? '' : 's'} on ${d.eventShifts} event shift${d.eventShifts === 1 ? '' : 's'}` : 'No event shift opened on the till yet'}
+            {d.otherSalesCents ? ` · Other: ${fmtPkrWhole(d.otherSalesCents)}` : ''}
+          </p></div>
         <div className="rounded-xl border border-s-border p-3"><p className="text-xs text-s-muted">Result</p><p className="text-sm"><Profit r={d} big={d.profitCents != null} /></p></div>
       </div>
       {d.notes && <p className="text-sm text-s-muted break-words">{d.notes}</p>}
@@ -242,19 +246,21 @@ function OtherCost({ eventId, onClose, onDone }: { eventId: string; onClose: () 
 }
 
 function CloseEvent({ d, onClose, onDone }: { d: Detail; onClose: () => void; onDone: () => void }) {
-  const [cents, setCents] = useState(d.salesCents ?? 0)
+  const [cents, setCents] = useState(d.otherSalesCents ?? 0)
+  const till = d.tillSalesCents ?? 0
   const [note, setNote] = useState(d.salesNote ?? '')
   const save = useMutation({ mutationFn: () => api.post(`/business-events/${d.id}/close`, { salesCents: cents, salesNote: note.trim() || null }), onSuccess: onDone })
-  const profit = cents - d.costCents
+  const profit = till + cents - d.costCents
   return (
-    <Dialog title={`Log sales — ${d.name}`} onClose={onClose} dirty={cents !== (d.salesCents ?? 0)}>
+    <Dialog title={`Log sales — ${d.name}`} onClose={onClose} dirty={cents !== (d.otherSalesCents ?? 0)}>
       <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate() }}>
-        <Field label="Total sales of the event (PKR)" required hint="Before sales tax. This is the figure for this page — sales still go through the till as usual.">
+        <Field label="Sales NOT rung on an event shift (PKR)" hint="Before sales tax. Leave 0 when everything was rung on the till's event shift — those bills are counted by themselves.">
           <MoneyInput value={cents} onChange={setCents} ariaLabel="Total sales" className="s-input" autoFocus />
         </Field>
         <Field label="Note"><Textarea value={note} rows={2} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="e.g. two days, cash and card" /></Field>
         <div className="rounded-xl border border-s-border p-3 text-sm space-y-1" aria-live="polite">
-          <div className="flex justify-between gap-3"><span className="text-s-muted">Sales</span><span className="font-semibold text-s-text">{fmtPkrWhole(cents)}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-s-muted">Till sales (event shifts)</span><span className="font-semibold text-s-text">{fmtPkrWhole(till)}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-s-muted">Other sales</span><span className="font-semibold text-s-text">{fmtPkrWhole(cents)}</span></div>
           <div className="flex justify-between gap-3"><span className="text-s-muted">Spent</span><span className="font-semibold text-s-text">{fmtPkrWhole(d.costCents)}</span></div>
           <div className="flex justify-between gap-3 border-t border-s-border pt-1"><span className="font-bold text-s-text">{profit >= 0 ? 'Profit' : 'Loss'}</span><span className={`font-bold ${profit >= 0 ? 'text-success' : 'text-s-red'}`}>{fmtPkrWhole(Math.abs(profit))}</span></div>
         </div>

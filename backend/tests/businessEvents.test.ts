@@ -5,7 +5,9 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
 import { serviceClient as prisma } from '../src/lib/prisma.js'
 import { AppError } from '../src/lib/errors.js'
-import { eventRoutes } from '../src/modules/events/routes.js'
+import { eventRoutes, eventsOfPos } from '../src/modules/events/routes.js'
+import { posRoutes } from '../src/modules/pos/routes.js'
+import { procurementRoutes } from '../src/modules/procurement/routes.js'
 import { mkCompany, mkUser, type Company, type Who } from './connectorsFixtures.js'
 
 let app: FastifyInstance
@@ -46,6 +48,8 @@ beforeAll(async () => {
     return reply.status((err as { statusCode?: number }).statusCode ?? 500).send({ error: { code: 'ERR', message: (err as Error).message } })
   })
   await app.register(eventRoutes, { prefix: '/business-events' })
+  await app.register(posRoutes, { prefix: '/pos' })
+  await app.register(procurementRoutes, { prefix: '/procurement' })
   await app.ready()
 }, 60_000)
 afterAll(async () => { await app?.close() })
@@ -116,5 +120,68 @@ describe('events: costs tagged, sales logged, profit shown', () => {
     expect((await call(finA, 'DELETE', `/${ev}/costs/${cv.id}`)).statusCode).toBe(204)
     expect((await prisma.cashVoucher.findUniqueOrThrow({ where: { id: cvA } })).status).toBe('approved')
     expect((await call(finA, 'GET', `/${ev}/candidates?kind=cash_voucher`)).json().map((c: { id: string }) => c.id)).toContain(cvA)
+  })
+})
+
+describe('event shifts on the till and "what is this PO for" (owner, 2026-12-11)', () => {
+  const raw = (w: Who, method: 'GET' | 'POST', url: string, payload?: unknown) =>
+    app.inject({ method, url, payload: payload as never, headers: { authorization: `Bearer ${w.token}` } })
+  let ev = ''
+  let evB = ''
+  it('a drawer opens as an event shift; its completed bills are the event\'s till sales, before tax and tips', async () => {
+    ev = (await call(finA, 'POST', '', { name: 'Winter bazaar', startDate: '2026-12-20' })).json().id
+    evB = (await call(ceoB, 'POST', '', { name: 'B fair', startDate: '2026-12-20' })).json().id
+    // The cashier sees only its own company's open events, and cannot open a drawer for another company's.
+    const open = (await raw(cashierA, 'GET', '/pos/events/open')).json().events as Array<{ id: string }>
+    expect(open.map((e) => e.id)).toContain(ev)
+    expect(open.map((e) => e.id)).not.toContain(evB)
+    expect((await raw(cashierA, 'POST', '/pos/shifts/open', { openingFloatCents: 0, businessEventId: evB })).statusCode).toBe(404)
+    const sh = await raw(cashierA, 'POST', '/pos/shifts/open', { openingFloatCents: 0, businessEventId: ev })
+    expect(sh.statusCode, sh.body).toBe(201)
+    const cur = (await raw(cashierA, 'GET', '/pos/shifts/current')).json().shift
+    expect(cur.businessEvent).toMatchObject({ id: ev, name: 'Winter bazaar' })
+    // Nothing rung yet: sales are 0 from the till, not "unknown".
+    expect((await call(finA, 'GET', `/${ev}`)).json()).toMatchObject({ tillSalesCents: 0, eventShifts: 1, salesCents: 0 })
+    const mk = (status: 'completed' | 'cancelled', total: number, tax: number, tip: number) => prisma.order.create({ data: {
+      conceptId: A.conceptId, source: 'pos', externalId: `evt-${status}-${total}-${Date.now()}`, status, placedAt: new Date(),
+      totalCents: total, taxCents: tax, tipCents: tip, shiftId: sh.json().id,
+    } })
+    await mk('completed', 115_000, 15_000, 0); await mk('completed', 60_000, 5_000, 5_000); await mk('cancelled', 99_000, 9_000, 0)
+    const d = (await call(finA, 'GET', `/${ev}`)).json()
+    expect(d).toMatchObject({ tillSalesCents: 150_000, tillBills: 2, salesCents: 150_000 })
+    // Sales NOT rung on the till are typed at the close and added; B never sees any of it.
+    await call(finA, 'POST', `/${ev}/close`, { salesCents: 20_000, salesNote: 'Pre-sold vouchers' })
+    expect((await call(finA, 'GET', `/${ev}`)).json()).toMatchObject({ tillSalesCents: 150_000, otherSalesCents: 20_000, salesCents: 170_000 })
+    expect((await call(ceoB, 'GET', `/${ev}`)).statusCode).toBe(404)
+    // A closed event takes no new drawer.
+    await prisma.shift.updateMany({ where: { id: sh.json().id }, data: { status: 'closed', closedAt: new Date() } })
+    expect(code(await raw(cashierA, 'POST', '/pos/shifts/open', { openingFloatCents: 0, businessEventId: ev }))).toBe('EVENT_NOT_OPEN')
+    await call(finA, 'POST', `/${ev}/reopen`, { reason: 'More purchases to add' })
+  })
+
+  it('a new PO says what it is for and the date; an event PO lands on the event, operations takes it off', async () => {
+    const sup = await prisma.supplier.create({ data: { name: 'EVT purpose supplier', tenantId: A.tenantId } })
+    const item = await prisma.inventoryItem.create({ data: { tenantId: A.tenantId, name: 'EVT flour', unit: 'kg', category: 'food', unitCostCents: 50000 } as never })
+    const line = { inventoryItemId: item.id, quantityOrdered: 2, unitCostCents: 50_000 }
+    const body = { supplierId: sup.id, lines: [line] }
+    expect(code(await raw(ceoA, 'POST', '/procurement/purchase-orders', { ...body, purpose: 'operations' }))).toBe('FOR_DATE_REQUIRED')
+    expect(code(await raw(ceoA, 'POST', '/procurement/purchase-orders', { ...body, purpose: 'event', forDate: '2026-12-20' }))).toBe('EVENT_REQUIRED')
+    // Another company's event is not found.
+    expect((await raw(ceoA, 'POST', '/procurement/purchase-orders', { ...body, purpose: 'event', forDate: '2026-12-20', eventId: evB })).statusCode).toBe(404)
+    const r = await raw(ceoA, 'POST', '/procurement/purchase-orders', { ...body, purpose: 'event', forDate: '2026-12-20', eventId: ev })
+    expect(r.statusCode, r.body).toBe(201)
+    const poId = r.json().id as string
+    expect((await eventsOfPos([poId])).get(poId)).toMatchObject({ id: ev })
+    expect((await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: poId } })).forDate?.toISOString().slice(0, 10)).toBe('2026-12-20')
+    const d = (await raw(ceoA, 'GET', `/procurement/purchase-orders/${poId}`)).json()
+    expect(d.event).toMatchObject({ id: ev, name: 'Winter bazaar' })
+    expect((await call(finA, 'GET', `/${ev}`)).json().costCents).toBe(100_000)
+    // Edited to regular operations: off the event, the date kept.
+    const e = await app.inject({ method: 'PATCH', url: `/procurement/purchase-orders/${poId}`, payload: { ...body, purpose: 'operations', forDate: '2026-12-21' }, headers: { authorization: `Bearer ${ceoA.token}` } })
+    expect(e.statusCode, e.body).toBe(200)
+    expect((await eventsOfPos([poId])).has(poId)).toBe(false)
+    expect((await call(finA, 'GET', `/${ev}`)).json().costCents).toBe(0)
+    // A PO with no purpose sent (older callers) is saved as before.
+    expect((await raw(ceoA, 'POST', '/procurement/purchase-orders', body)).statusCode).toBe(201)
   })
 })

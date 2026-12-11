@@ -34,6 +34,8 @@ export default function ShiftPage() {
   const { shiftId, setShiftId } = usePosStore()
   const user = useAuthStore((s) => s.user)
   const [openingFloat, setOpeningFloat] = useState('')
+  // An EVENT shift (owner, 2026-12-11): '' = a normal shift; else the event whose sales this drawer rings.
+  const [eventId, setEventId] = useState('')
   const [closingFloat, setClosingFloat] = useState('')
   const [zReport, setZReport] = useState<ClosedZReport | null>(null)
   const [closeBlock, setCloseBlock] = useState<CloseBlock | null>(null)
@@ -41,9 +43,10 @@ export default function ShiftPage() {
 
   // The server says which drawer this user is on (hooks/useCurrentShift).
   const current = useCurrentShift()
+  const openEvents = useQuery({ queryKey: ['pos', 'events', 'open'], queryFn: () => posApi.openEvents(), staleTime: 60_000 })
 
   const openMutation = useMutation({
-    mutationFn: () => posApi.openShift(Math.round(parseFloat(openingFloat || '0') * 100)),
+    mutationFn: () => posApi.openShift(Math.round(parseFloat(openingFloat || '0') * 100), eventId || null),
     onSuccess: (shift) => { setShiftId(shift.id); void current.refetch() },
   })
 
@@ -106,6 +109,9 @@ export default function ShiftPage() {
         <div className="text-center">
           <h1 className="text-2xl font-black text-kds-text">Shift Management</h1>
           {user && <p className="text-kds-subtext">{user.name}</p>}
+          {shiftId && current.data?.shift?.businessEvent && (
+            <p className="mt-1 text-sm font-semibold text-kds-text break-words">Event shift — {current.data.shift.businessEvent.name}</p>
+          )}
         </div>
 
         {!shiftId ? (
@@ -125,12 +131,26 @@ export default function ShiftPage() {
                 className="w-full rounded-lg border border-kds-border bg-kds-bg px-4 py-3 text-xl font-bold text-kds-text"
               />
             </div>
+            <div>
+              <label htmlFor="shift-open-event" className="mb-1 block text-sm text-kds-subtext">What is this shift for?</label>
+              <select id="shift-open-event" value={eventId} onChange={(e) => setEventId(e.target.value)}
+                className="w-full min-w-0 rounded-lg border border-kds-border bg-kds-bg px-4 py-3 text-base font-semibold text-kds-text">
+                <option value="">Regular business (normal shift)</option>
+                {(openEvents.data?.events ?? []).map((ev) => (
+                  <option key={ev.id} value={ev.id}>Event — {ev.name} ({ev.startDate})</option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-kds-subtext break-words">
+                {eventId ? 'Every bill rung on this shift counts as this event’s sales.'
+                  : (openEvents.data?.events.length ?? 0) === 0 ? 'No open events. Add one on the Events page to open an event shift.' : 'Pick an event to open an event shift.'}
+              </p>
+            </div>
             <button
               type="submit"
               disabled={openMutation.isPending}
               className="w-full rounded-xl bg-kds-green py-4 font-bold text-primary-on disabled:opacity-50"
             >
-              {openMutation.isPending ? 'Opening…' : 'Open Shift'}
+              {openMutation.isPending ? 'Opening…' : eventId ? 'Open Event Shift' : 'Open Shift'}
             </button>
             {openMutation.isError && (
               <p className="text-sm text-kds-red" role="alert">{tillErrorMessage(openMutation.error, 'Failed to open shift')}</p>

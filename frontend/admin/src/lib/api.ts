@@ -565,13 +565,15 @@ export const menuApi = {
 export const posApi = {
   createOrder: (body: unknown) => api.post<Order>('/pos/orders', body),
   processPayment: (body: unknown) => api.post<{ payments: Payment[] }>('/pos/payments', body),
-  openShift: (openingFloatCents: number) => api.post<Shift>('/pos/shifts/open', { openingFloatCents }),
+  /** `businessEventId` = an EVENT shift (owner, 2026-12-11): the bills rung on it are that event's sales. */
+  openShift: (openingFloatCents: number, businessEventId?: string | null) => api.post<Shift>('/pos/shifts/open', { openingFloatCents, ...(businessEventId ? { businessEventId } : {}) }),
+  openEvents: () => api.get<{ events: Array<{ id: string; name: string; startDate: string; venue: string | null }> }>('/pos/events/open'),
   closeShift: (shiftId: string, closingFloatCents: number, notes?: string) =>
     api.post<ZReport>(`/pos/shifts/${shiftId}/close`, { closingFloatCents, notes }),
   getZReport: (shiftId: string) => api.get<ZReport>(`/pos/shifts/${shiftId}/zreport`),
   // The caller's open drawer (or null) — the server, not local storage, says
   // which shift this user is on.
-  currentShift: () => api.get<{ shift: { id: string; openedAt: string; openingFloatCents: number; tenantId: string | null } | null }>('/pos/shifts/current'),
+  currentShift: () => api.get<{ shift: { id: string; openedAt: string; openingFloatCents: number; tenantId: string | null; businessEvent?: { id: string; name: string } | null } | null }>('/pos/shifts/current'),
   // The one comp engine: capped, PIN-approved above the cashier cap, on the drawer.
   compOrder: (orderId: string, body: { amountCents: number; reason: string; shiftId: string; managerOverridePin?: string; staffMealFor?: string }) =>
     api.post<{ id: string; orderCompleted: boolean }>(`/pos/orders/${orderId}/comp`, body),

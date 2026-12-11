@@ -1721,7 +1721,7 @@ export async function processPayment(input: ProcessPaymentInput, internal: TillP
 
 // ─── Shift management ─────────────────────────────────────────────────────────
 
-export async function openShift(userId: string, openingFloatCents: number, tenantId: string | null = null) {
+export async function openShift(userId: string, openingFloatCents: number, tenantId: string | null = null, businessEventId: string | null = null) {
   // FOH-13: one open drawer per cashier, atomically. A double-tapped "Open
   // shift" used to pass the check twice and open two or three drawers, each
   // with a phantom float, stranded after the first was closed. The per-user
@@ -1738,7 +1738,7 @@ export async function openShift(userId: string, openingFloatCents: number, tenan
     // The drawer belongs to the company the cashier is acting in — that is
     // what every shift read/write is scoped on (Shift.tenantId).
     return tx.shift.create({
-      data: { userId, openingFloatCents, status: 'open', tenantId },
+      data: { userId, openingFloatCents, status: 'open', tenantId, businessEventId },
     })
   }, { maxWait: 10_000, timeout: 15_000 })
 }

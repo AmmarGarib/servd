@@ -97,6 +97,8 @@ interface PurchaseOrder {
   submittedById?: string | null; buyerCheckedById?: string | null; financeCheckedById?: string | null
   returnNote?: string | null; returnCount?: number; returnedAt?: string | null
   payByCash?: boolean
+  /** What it is for (owner, 2026-12-11): the event it is on (none = regular operations) and the day it is for. */
+  event?: { id: string; name: string } | null; forDate?: string | null
   grnWorkflow?: boolean; buyerUserId?: string | null; buyerName?: string | null; receiptUndone?: boolean; invoiceNumber?: string | null; invoiceDate?: string | null
   completedAt?: string | null; receiptReturnNote?: string | null
   names?: { createdBy: string | null; submittedBy: string | null; buyerCheckedBy: string | null; financeCheckedBy: string | null; approvedBy: string | null; returnedBy: string | null; buyer?: string | null; completedBy?: string | null; receiptReturnedBy?: string | null }
@@ -193,6 +195,9 @@ interface PoDraft {
   buyerUserId?: string | null
   /** The route (owner, 2026-11-18): cash (the buyer buys and is paid back) or supplier (finance pays the bill). */
   payByCash?: boolean
+  /** What the purchase is for (owner, 2026-12-11) and the day it is for. */
+  eventId?: string | null
+  forDate?: string
   /** The company the PO is raised in (owner, 2026-11-17: "add a header for company the same way there is for supplier
    *  and buyer"). Empty = pick on the form. */
   tenantId?: string | null
@@ -578,6 +583,8 @@ function PoTab({ qc, newPo, openPo }: { qc: ReturnType<typeof useQueryClient>; n
             conceptId: editPo.conceptId ?? null,
             buyerUserId: editPo.buyerUserId ?? null,
             payByCash: editPo.payByCash !== false,
+            eventId: editPo.event?.id ?? null,
+            forDate: editPo.forDate ? editPo.forDate.slice(0, 10) : '',
             lines: (editPo.lines ?? []).map((l) => {
               const v = poLineShown(l)
               return { inventoryItemId: l.inventoryItemId, quantityOrdered: String(v.qty), unitCostCents: String(v.rate / 100), notes: l.notes ?? '', unit: v.unit, ...(l.orderUnit && (l.orderUnitFactor ?? 0) > 0 ? { packSize: String(l.orderUnitFactor) } : {}) }
@@ -928,6 +935,12 @@ function PoChainPanel({ po }: { po: PurchaseOrder }) {
         {grn ? ` · received ${fmt(grn.receivedAt)}` : ''}
         {po.expectedDate ? ` · expected ${fmt(po.expectedDate)}` : ''}
       </p>
+      {(po.event || po.forDate) && (
+        <p className="text-xs text-s-muted break-words">
+          For: <span className="font-semibold text-s-text">{po.event ? `Event — ${po.event.name}` : 'Regular business operations'}</span>
+          {po.forDate ? ` · ${fmt(po.forDate)}` : ''}
+        </p>
+      )}
       <ReturnPo po={po} />
       {po.status === 'draft' && po.returnNote && (
         <p className="text-xs text-s-amber">Returned{n?.returnedBy ? ` by ${n.returnedBy}` : ''}: {po.returnNote}</p>
@@ -1047,9 +1060,19 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
   const [buyerUserId, setBuyerUserId] = useState(initial?.buyerUserId ?? '')
   // The route (owner, 2026-11-18 purchasing flow): '' = not picked yet (required), 'cash' | 'supplier'.
   const [route, setRoute] = useState<'' | 'cash' | 'supplier'>(initial?.payByCash === undefined ? '' : initial.payByCash ? 'cash' : 'supplier')
+  // What it is for (owner, 2026-12-11: "Either PO is added for regular business operations or added for event. in either
+  // case date also needs to be mentioned"). '' = not picked yet (required); 'operations' | an event's id.
+  const [purpose, setPurpose] = useState<string>(initial?.eventId ? initial.eventId : editId || initial?.forDate ? 'operations' : '')
+  const [forDate, setForDate] = useState(initial?.forDate ?? '')
+  const { data: openEventsAll = [] } = useQuery({ queryKey: ['events', 'open'], queryFn: () => api.get<Array<{ id: string; name: string; startDate: string; tenantId: string }>>('/business-events?status=open'), retry: false })
   const { data: buyers = [] } = useQuery({ queryKey: ['procurement', 'buyers', 'active'], queryFn: () => api.get<PoBuyerRow[]>('/procurement/buyers?active=1') })
   const supplierTenant = poCompany ?? suppliers.find((x) => x.id === supplierId)?.tenantId ?? null
   const buyerChoices = buyers.filter((b) => !supplierTenant || b.tenantId === supplierTenant)
+  // Events of the PO's own company only; the event the PO is already on stays listed even when it is no longer open.
+  const eventChoices = [
+    ...openEventsAll.filter((e) => !supplierTenant || e.tenantId === supplierTenant),
+    ...(initial?.eventId && !openEventsAll.some((e) => e.id === initial.eventId) ? [{ id: initial.eventId, name: 'the event it is on', startDate: initial.forDate ?? '', tenantId: supplierTenant ?? '' }] : []),
+  ]
   const [lines, setLines] = useState(initial?.lines.length ? initial.lines : [{ inventoryItemId: '', quantityOrdered: '', unitCostCents: '', notes: '' }])
   // "+ New supplier…" right in the PO (owner, 2026-11-03: create the supplier from here, not another tab).
   const [newSupplier, setNewSupplier] = useState<{ name: string; phone: string } | null>(null)
@@ -1093,6 +1116,7 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
       notes: notes || null,
       buyerUserId: buyerUserId && buyerChoices.some((b) => b.userId === buyerUserId) ? buyerUserId : null,
       ...(route ? { payByCash: route === 'cash' } : {}),
+      ...(purpose ? { purpose: purpose === 'operations' ? 'operations' : 'event', eventId: purpose === 'operations' ? null : purpose, forDate: forDate || null } : {}),
       ...(editId ? { conceptId: initial?.conceptId ?? null } : {}),
       // Quantity and rate in the unit picked on the line; the server converts to stock units (poUnits.ts).
       lines: lines.map((l) => ({
@@ -1144,9 +1168,9 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
   // The supplier may be chosen later (owner, 2026-11-03: "POs should be able to go thru without supplier attached").
   const packBad = (l: typeof lines[number]) => isPackUnit(invItems.find((x) => x.id === l.inventoryItemId), l.unit) && !(Number(l.packSize) > 0)
   const companyMissing = !editId && myCompanies.length > 1 && !companyId
-  const valid = !companyMissing && !!route && lines.length > 0 && !lines.some(lineBad) && !lines.some(packBad)
+  const valid = !companyMissing && !!route && !!purpose && !!forDate && lines.length > 0 && !lines.some(lineBad) && !lines.some(packBad)
   const msg = tried && !valid
-    ? (companyMissing ? 'Pick the company this PO is for.' : !route ? 'Pick how it is bought: cash or supplier.' : lines.length === 0 ? 'Add at least one line.' : lines.some(lineBad) ? 'Every line needs an item, a quantity above 0 and a unit cost.' : 'Say how much one box / bottle / pack holds on each line ordered that way.')
+    ? (companyMissing ? 'Pick the company this PO is for.' : !route ? 'Pick how it is bought: cash or supplier.' : !purpose ? 'Say what this purchase is for: regular operations or an event.' : !forDate ? 'Say which date this purchase is for.' : lines.length === 0 ? 'Add at least one line.' : lines.some(lineBad) ? 'Every line needs an item, a quantity above 0 and a unit cost.' : 'Say how much one box / bottle / pack holds on each line ordered that way.')
     : null
 
   return (
@@ -1226,6 +1250,20 @@ function CreatePoForm({ qc, onClose, initial, title, editId, sendToCeo, onSent }
             <option value="cash">Cash — the buyer buys now and is paid back</option>
             <option value="supplier">Supplier — PO sent, finance pays the bill</option>
           </Select>
+        </Field>
+        <Field label="What is it for" required>
+          <Select value={purpose} onChange={(e) => {
+            setPurpose(e.target.value)
+            const ev = eventChoices.find((x) => x.id === e.target.value)
+            if (ev && !forDate) setForDate(ev.startDate)
+          }} className={fi} aria-label="What is this purchase for">
+            <option value="">Pick regular operations or an event…</option>
+            <option value="operations">Regular business operations</option>
+            {eventChoices.map((ev) => <option key={ev.id} value={ev.id}>Event — {ev.name} ({ev.startDate})</option>)}
+          </Select>
+        </Field>
+        <Field label={purpose && purpose !== 'operations' ? 'Event date' : 'For which date'} required>
+          <Input type="date" value={forDate} onChange={(e) => setForDate(e.target.value)} className={fi} aria-label="The date this purchase is for" />
         </Field>
         <Field label="Expected delivery">
           <Input type="date" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} className={fi} />

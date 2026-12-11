@@ -175,6 +175,8 @@ const paymentSchema = z.object({
 
 const openShiftSchema = z.object({
   openingFloatCents: z.number().int().min(0).default(0),
+  // An EVENT shift (owner, 2026-12-11): the bills rung on this drawer are that event's sales.
+  businessEventId: z.string().uuid().optional().nullable(),
 })
 
 const closeShiftSchema = z.object({
@@ -455,15 +457,37 @@ export async function posRoutes(fastify: FastifyInstance) {
     const shift = await prisma.shift.findFirst({
       where: { userId: req.staffUser!.id, status: 'open', ...(await shiftWhere(req, 'write')) },
       orderBy: { openedAt: 'desc' },
-      select: { id: true, openedAt: true, openingFloatCents: true, tenantId: true },
+      select: { id: true, openedAt: true, openingFloatCents: true, tenantId: true, businessEventId: true },
     })
-    return { shift }
+    const event = shift?.businessEventId && shift.tenantId
+      ? await prisma.businessEvent.findFirst({ where: { id: shift.businessEventId, tenantId: shift.tenantId }, select: { id: true, name: true } })
+      : null
+    return { shift: shift ? { ...shift, businessEvent: event } : null }
+  })
+
+  // GET /pos/events/open — the ACTIVE company's open events, for "Open as an event shift" (owner, 2026-12-11).
+  // Names only: the event's costs and result stay on the Events page (its own module gate).
+  fastify.get('/events/open', { preHandler: requireAuth(...CASHIERS) }, async (req) => {
+    const t = req.staffUser!.tenantId
+    if (!t || !req.staffUser!.memberTenantIds.includes(t)) return { events: [] }
+    const events = await prisma.businessEvent.findMany({
+      where: { tenantId: t, status: 'open' }, orderBy: { startDate: 'desc' }, take: 50,
+      select: { id: true, name: true, startDate: true, venue: true },
+    })
+    return { events: events.map((e) => ({ ...e, startDate: e.startDate.toISOString().slice(0, 10) })) }
   })
 
   // POST /pos/shifts/open
   fastify.post('/shifts/open', { preHandler: requireAuth(...CASHIERS) }, async (req, reply) => {
-    const { openingFloatCents } = openShiftSchema.parse(req.body)
-    const shift = await openShift(req.staffUser!.id, openingFloatCents, req.staffUser!.tenantId)
+    const { openingFloatCents, businessEventId } = openShiftSchema.parse(req.body)
+    if (businessEventId) {
+      // The event must be an OPEN one of the company the drawer opens in (another company's is 404).
+      const t = req.staffUser!.tenantId
+      const ev = t ? await prisma.businessEvent.findFirst({ where: { id: businessEventId, tenantId: t }, select: { status: true } }) : null
+      if (!ev) throw new NotFoundError('Event', businessEventId)
+      if (ev.status !== 'open') throw new AppError('EVENT_NOT_OPEN', 'That event is closed — open a normal shift, or ask for the event to be reopened', 409)
+    }
+    const shift = await openShift(req.staffUser!.id, openingFloatCents, req.staffUser!.tenantId, businessEventId ?? null)
     return reply.status(201).send(shift)
   })
 

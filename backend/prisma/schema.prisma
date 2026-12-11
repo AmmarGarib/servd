@@ -1675,6 +1675,8 @@ model Shift {
   // Owning company — company master data, never shared across companies.
   tenantId          String?
   locationId        String? // physical place this shift was opened at
+  /// An EVENT shift (owner, 2026-12-11): the bills rung on this drawer are that event's sales (plain id, the shift's own company).
+  businessEventId   String?
   status            ShiftStatus @default(open)
   openedAt          DateTime    @default(now())
   closedAt          DateTime?
@@ -1693,6 +1695,7 @@ model Shift {
 
   @@index([locationId, openedAt(sort: Desc)])
   @@index([tenantId])
+  @@index([businessEventId])
   @@map("shifts")
 }
 
@@ -3625,6 +3628,8 @@ model PurchaseOrder {
   orderDate    DateTime  @default(now())
   expectedDate DateTime?
   receivedDate DateTime?
+  /// The day this purchase is FOR (owner, 2026-12-11): the event's day, or the business day of regular operations.
+  forDate      DateTime? @db.Date
   reference    String? // supplier invoice / PO number
   notes        String?
   totalCents   BigInt    @default(0)

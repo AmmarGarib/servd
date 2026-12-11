@@ -1,3 +1,4 @@
+import { attachPoToEvent, detachPoFromEvents, eventsOfPos } from '../events/routes.js'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { exportFormatOf, sendReportFor, type ReportRow } from '../../lib/reportExport.js'
 import { trashReasonOf } from '../../lib/trash.js'
@@ -213,8 +214,27 @@ const poCreateSchema = z.object({
   buyerUserId:  z.string().min(1).max(64).optional().nullable(),
   // The route (owner, 2026-11-18): true = cash (the buyer buys, is paid back after the GRN), false = supplier.
   payByCash:    z.boolean().optional(),
+  // What the purchase is for (owner, 2026-12-11): regular business operations, or an event (events/routes.ts) — and
+  // the day it is for, in either case. Sent by the PO form; absent = left as it is (older callers).
+  purpose:      z.enum(['operations', 'event']).optional(),
+  eventId:      z.string().uuid().optional().nullable(),
+  forDate:      z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31').optional().nullable(),
   lines:        z.array(poLineSchema).min(1),
 })
+
+/** The PO form's "what is this for" (owner, 2026-12-11): checked before the PO is saved, applied after. */
+function checkPoPurpose(b: { purpose?: 'operations' | 'event'; eventId?: string | null; forDate?: string | null }) {
+  if (!b.purpose) return
+  if (!b.forDate) throw new AppError('FOR_DATE_REQUIRED', 'Say which date this purchase is for', 422)
+  if (b.purpose === 'event' && !b.eventId) throw new AppError('EVENT_REQUIRED', 'Pick the event this purchase is for', 422)
+}
+async function applyPoPurpose(poId: string, tenantId: string | null, userId: string, b: { purpose?: 'operations' | 'event'; eventId?: string | null; forDate?: string | null }) {
+  if (!b.purpose) return
+  await prisma.purchaseOrder.update({ where: { id: poId }, data: { forDate: new Date(`${b.forDate}T00:00:00.000Z`) } })
+  if (!tenantId) return
+  if (b.purpose === 'event') await attachPoToEvent({ tenantId, eventId: b.eventId!, poId, userId })
+  else await detachPoFromEvents(tenantId, poId)
+}
 
 const billLineSchema = z.object({
   inventoryItemId:    z.string().uuid().optional().nullable(),
@@ -815,7 +835,8 @@ export async function procurementRoutes(fastify: FastifyInstance) {
       // A PO whose receipt was undone (owner, 2026-11-23): finance may cancel it from the list.
       const undone = rows.length ? await prisma.goodsReceipt.findMany({ where: { poId: { in: rows.map((r) => r.id) }, grnStatus: 'undone' }, select: { poId: true } }) : []
       const undoneIds = new Set(undone.map((g) => g.poId))
-      return rows.map((r) => ({ ...r, buyerName: r.buyerUserId ? buyerName.get(r.buyerUserId) ?? null : null, receiptUndone: undoneIds.has(r.id) }))
+      const evOf = await eventsOfPos(rows.map((r) => r.id))
+      return rows.map((r) => ({ ...r, buyerName: r.buyerUserId ? buyerName.get(r.buyerUserId) ?? null : null, receiptUndone: undoneIds.has(r.id), event: evOf.get(r.id) ?? null }))
     },
   )
 
@@ -854,6 +875,8 @@ export async function procurementRoutes(fastify: FastifyInstance) {
       const payBacks = billIds.length ? await prisma.cashVoucher.findMany({ where: { OR: [{ reimbursesBillId: { in: billIds } }, { voidedBillId: { in: billIds } }] }, select: voucherSelect, orderBy: { createdAt: 'asc' } }) : []
       return {
         ...po,
+        // What it is for (owner, 2026-12-11): the event it is on, else regular operations.
+        event: (await eventsOfPos([po.id])).get(po.id) ?? null,
         names: {
           createdBy: nameOf(po.createdBy), submittedBy: nameOf(po.submittedById), buyerCheckedBy: nameOf(po.buyerCheckedById),
           financeCheckedBy: nameOf(po.financeCheckedById), approvedBy: nameOf(po.approvedById), returnedBy: nameOf(po.returnedById),
@@ -882,8 +905,15 @@ export async function procurementRoutes(fastify: FastifyInstance) {
     const supplier = await findSupplierInScope(req, supplierId, 'write', { live: true })
     if (supplier.tenantId) await assertHoMayPropose(req, supplier.tenantId, true, 'a purchase order')
     if (body.buyerUserId && supplier.tenantId) await assertListedBuyer(prisma, supplier.tenantId, body.buyerUserId)
-    const { masterSupplierId: _m, ...poBody } = body
+    checkPoPurpose(body)
+    if (body.purpose === 'event' && supplier.tenantId) {
+      const ev = await prisma.businessEvent.findFirst({ where: { id: body.eventId!, tenantId: supplier.tenantId }, select: { status: true } })
+      if (!ev) throw new NotFoundError('Event', body.eventId!)
+      if (ev.status !== 'open') throw new AppError('EVENT_NOT_OPEN', 'That event is closed — reopen it, or pick another', 409)
+    }
+    const { masterSupplierId: _m, purpose: _p, eventId: _e, forDate: _f, ...poBody } = body
     const po = await createPo({ ...poBody, supplierId, createdBy: req.staffUser!.id })
+    await applyPoPurpose(po.id, supplier.tenantId, req.staffUser!.id, body)
     return reply.status(201).send(po)
   })
 
@@ -917,9 +947,11 @@ export async function procurementRoutes(fastify: FastifyInstance) {
     await findSupplierInScope(req, supplierId, 'write', { live: true })
     if (body.buyerUserId && po.supplier.tenantId) await assertListedBuyer(prisma, po.supplier.tenantId, body.buyerUserId)
     const before = await prisma.purchaseOrder.findUnique({ where: { id: po.id }, select: { supplierId: true, totalCents: true, notes: true, expectedDate: true, conceptId: true, buyerUserId: true } })
-    const { masterSupplierId: _m, ...poBody } = body
+    checkPoPurpose(body)
+    const { masterSupplierId: _m, purpose: _p, eventId: _e, forDate: _f, ...poBody } = body
     // The CEO also corrects a PO waiting for the CEO's own approval (it stays waiting); everyone else: drafts only.
     const updated = await updatePoDraft(po.id, su.id, { ...poBody, supplierId }, { alsoWaiting: su.role === 'admin' })
+    await applyPoPurpose(po.id, po.supplier.tenantId, su.id, body)
     await audit({
       category: 'accounting', action: 'po.edit', entity: 'PurchaseOrder', entityId: po.id,
       userId: su.id, userEmail: su.email ?? null, tenantId: po.supplier.tenantId,

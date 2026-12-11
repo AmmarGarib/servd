@@ -4425,3 +4425,18 @@ shipping.
   `NOT_POSTED`, 409 `OLD_REVERSED_NEW_FAILED` when the new one is refused after the reversal. No new store. Admin:
   `components/finance/SplitSettlements.tsx` on the split dialog (block + "Reverse and raise again for PKR X"; the
   Reverse split panel warns). Tests: `tests/costSplit.test.ts`.
+- **Events: its own sidebar row, event shifts on the till, and a PO says what it is for (owner, 2026-12-11: "not under
+  procurement … add functionality to POS to open up event shift … when adding PO, select what the PO is being added for.
+  Either regular business operations or event. in either case date also needs to be mentioned").** EXTENDS the events
+  module of 10 Dec (no second store). Sidebar: "Events" is a top-level row (last entry of the `procurement` and
+  `accounting` lists in `moduleCatalog.ts`, deduped by href). **PO:** `purpose` operations | event, `eventId`, `forDate`
+  on POST / PATCH `/procurement/purchase-orders` (the form always sends them; 422 `FOR_DATE_REQUIRED` / `EVENT_REQUIRED`;
+  another company's event 404; a closed one 409 `EVENT_NOT_OPEN`; absent = older callers, nothing changes) →
+  `PurchaseOrder.forDate` + the PO's ONE `business_event_costs` row (`events/routes.ts attachPoToEvent` /
+  `detachPoFromEvents`); list and detail rows carry `event {id, name}` and `forDate`. **Till:** `POST /pos/shifts/open
+  {businessEventId}` (an OPEN event of the drawer's company, else 404 / 409) → `Shift.businessEventId`; `GET
+  /pos/events/open` (cashiers, the active company's open events, names only); `/pos/shifts/current` returns
+  `businessEvent`. **Sales:** an event's till sales = completed bills on its event shifts, total − sales tax − tips
+  (`tillSalesOf`, read live); the figure typed at close is now the sales NOT rung on an event shift (default 0) and is
+  ADDED (`tillSalesCents`, `tillBills`, `eventShifts`, `otherSalesCents`, `salesCents` = both). Still a label + report:
+  nothing posts. Migration `20261211100000_event_shifts_po_purpose`. Tests: `tests/businessEvents.test.ts`.

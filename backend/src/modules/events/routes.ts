@@ -12,7 +12,12 @@
 //   GET    /business-events/:id/candidates?kind=purchase_order|cash_voucher&q=   documents of the EVENT's company not on any event
 //   POST   /business-events/:id/costs          {kind, refId} | {kind:'manual', description, amountCents}
 //   DELETE /business-events/:id/costs/:costId  takes the line off the event (the document itself is untouched)
-//   POST   /business-events/:id/close          {salesCents, salesNote?}  — sales EXCLUDING sales tax
+//   POST   /business-events/:id/close          {salesCents?, salesNote?} — sales NOT rung on an event shift, EXCLUDING sales tax
+//
+// Since 2026-12-11 (owner: "add functionality to POS to open up event shift … when adding PO, select what the PO is
+// being added for"): a till drawer opened as an EVENT shift (Shift.businessEventId, POST /pos/shifts/open) — its completed
+// bills are the event's till sales (tillSalesOf: total − sales tax − tips), added to the typed figure; a PO names what it
+// is for on its own form (purpose operations | event + forDate; procurement routes call attachPoToEvent).
 //   POST   /business-events/:id/reopen | /cancel {reason ≥10}
 //
 // Company: an event belongs to ONE company (tenantId); another company's event is 404; a PO (its supplier's company)
@@ -73,10 +78,56 @@ async function linesOf(tenantId: string, costs: CostRow[]): Promise<Line[]> {
   })
 }
 
-const resultOf = (lines: Line[], salesCents: number | null) => {
+/** What the till rang on an event's shifts (owner, 2026-12-11): completed bills on drawers opened for the event,
+ *  before sales tax and without tips. Read inside the event's company. */
+export async function tillSalesOf(tenantId: string, eventIds: string[]): Promise<Map<string, { cents: number; bills: number; shifts: number }>> {
+  const out = new Map<string, { cents: number; bills: number; shifts: number }>()
+  if (!eventIds.length) return out
+  const shifts = await prisma.shift.findMany({ where: { tenantId, businessEventId: { in: eventIds } }, select: { id: true, businessEventId: true } })
+  const evOf = new Map(shifts.map((x) => [x.id, x.businessEventId!]))
+  for (const x of shifts) { const r = out.get(x.businessEventId!) ?? { cents: 0, bills: 0, shifts: 0 }; r.shifts += 1; out.set(x.businessEventId!, r) }
+  if (!shifts.length) return out
+  const rows = await prisma.order.groupBy({
+    by: ['shiftId'], where: { shiftId: { in: shifts.map((x) => x.id) }, status: 'completed', concept: { tenantId } },
+    _sum: { totalCents: true, taxCents: true, tipCents: true }, _count: { _all: true },
+  })
+  for (const r of rows) {
+    const ev = r.shiftId ? evOf.get(r.shiftId) : undefined
+    if (!ev) continue
+    const t = out.get(ev)!
+    t.cents += (r._sum.totalCents ?? 0) - (r._sum.taxCents ?? 0) - (r._sum.tipCents ?? 0)
+    t.bills += r._count._all
+  }
+  return out
+}
+
+/** Put a PO on an event (the PO form's "this purchase is for an event"; the same rule as POST /:id/costs). */
+export async function attachPoToEvent(a: { tenantId: string; eventId: string; poId: string; userId: string }): Promise<void> {
+  const ev = await prisma.businessEvent.findFirst({ where: { id: a.eventId, tenantId: a.tenantId }, select: { id: true, status: true } })
+  if (!ev) throw new NotFoundError('Event', a.eventId)
+  if (ev.status !== 'open') throw new AppError('EVENT_NOT_OPEN', 'That event is closed — reopen it, or pick another', 409)
+  const dup = await prisma.businessEventCost.findFirst({ where: { kind: 'purchase_order', refId: a.poId }, select: { id: true, eventId: true } })
+  if (dup?.eventId === ev.id) return
+  if (dup) await prisma.businessEventCost.delete({ where: { id: dup.id } })
+  await prisma.businessEventCost.create({ data: { tenantId: a.tenantId, eventId: ev.id, kind: 'purchase_order', refId: a.poId, addedById: a.userId } })
+}
+/** Take a PO off whatever event it is on (the PO form's "regular business operations"). */
+export async function detachPoFromEvents(tenantId: string, poId: string): Promise<void> {
+  await prisma.businessEventCost.deleteMany({ where: { tenantId, kind: 'purchase_order', refId: poId } })
+}
+/** The event each PO is on, for the PO list and detail. */
+export async function eventsOfPos(poIds: string[]): Promise<Map<string, { id: string; name: string }>> {
+  if (!poIds.length) return new Map()
+  const rows = await prisma.businessEventCost.findMany({ where: { kind: 'purchase_order', refId: { in: poIds } }, select: { refId: true, event: { select: { id: true, name: true } } } })
+  return new Map(rows.map((r) => [r.refId!, r.event]))
+}
+
+const resultOf = (lines: Line[], typedCents: number | null, till?: { cents: number; bills: number; shifts: number }) => {
+  const tillSalesCents = till?.cents ?? 0
+  const salesCents = typedCents == null && !till?.shifts ? null : (typedCents ?? 0) + tillSalesCents
   const costCents = lines.reduce((t, l) => t + l.amountCents, 0)
   const profitCents = salesCents == null ? null : salesCents - costCents
-  return { costCents, salesCents, profitCents, marginPct: salesCents && profitCents != null ? Math.round((profitCents / salesCents) * 1000) / 10 : null }
+  return { costCents, salesCents, tillSalesCents, tillBills: till?.bills ?? 0, eventShifts: till?.shifts ?? 0, otherSalesCents: typedCents, profitCents, marginPct: salesCents && profitCents != null ? Math.round((profitCents / salesCents) * 1000) / 10 : null }
 }
 
 export async function eventRoutes(fastify: FastifyInstance) {
@@ -101,9 +152,11 @@ export async function eventRoutes(fastify: FastifyInstance) {
       include: { costs: true }, orderBy: [{ startDate: 'desc' }, { createdAt: 'desc' }], take: 300,
     })
     const out = []
+    const tills = new Map<string, Awaited<ReturnType<typeof tillSalesOf>>>()
+    for (const t of new Set(events.map((e) => e.tenantId))) tills.set(t, await tillSalesOf(t, events.filter((e) => e.tenantId === t).map((e) => e.id)))
     for (const ev of events) {
       const lines = await linesOf(ev.tenantId, ev.costs)
-      out.push({ ...shape(ev), lineCount: lines.length, ...resultOf(lines, toCents(ev.salesCents)) })
+      out.push({ ...shape(ev), lineCount: lines.length, ...resultOf(lines, ev.salesCents == null ? null : toCents(ev.salesCents), tills.get(ev.tenantId)?.get(ev.id)) })
     }
     return out
   })
@@ -136,7 +189,8 @@ export async function eventRoutes(fastify: FastifyInstance) {
     const ev = await eventOf(req, req.params.id, 'read')
     const costs = await prisma.businessEventCost.findMany({ where: { eventId: ev.id, tenantId: ev.tenantId }, orderBy: { createdAt: 'asc' } })
     const lines = await linesOf(ev.tenantId, costs)
-    return { ...shape(ev), lines, ...resultOf(lines, toCents(ev.salesCents)) }
+    const till = (await tillSalesOf(ev.tenantId, [ev.id])).get(ev.id)
+    return { ...shape(ev), lines, ...resultOf(lines, ev.salesCents == null ? null : toCents(ev.salesCents), till) }
   })
 
   fastify.patch<{ Params: { id: string } }>('/:id', auth, async (req) => {
@@ -235,7 +289,7 @@ export async function eventRoutes(fastify: FastifyInstance) {
   })
 
   fastify.post<{ Params: { id: string } }>('/:id/close', auth, async (req) => {
-    const b = z.object({ salesCents: zMoneyCents('Sales', { sign: 'nonnegative' }), salesNote: z.string().trim().max(500).nullish() }).parse(req.body ?? {})
+    const b = z.object({ salesCents: zMoneyCents('Sales', { sign: 'nonnegative' }).default(0), salesNote: z.string().trim().max(500).nullish() }).parse(req.body ?? {})
     const ev = await eventOf(req, req.params.id, 'write')
     if (ev.status === 'cancelled') throw new AppError('EVENT_CANCELLED', 'This event is cancelled', 409)
     const updated = await prisma.businessEvent.update({ where: { id: ev.id }, data: { status: 'closed', salesCents: b.salesCents, salesNote: b.salesNote || null, closedAt: new Date(), closedById: req.staffUser!.id } })
